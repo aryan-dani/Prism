@@ -464,8 +464,9 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
             <>
               <p className="desk-floor-value">{config.confidence_threshold}</p>
               <p className="desk-note">
-                Below {config.confidence_threshold}, the desk does not guess. It offers a ticket. Set in{' '}
-                {config.source}.
+                {config.confidence_threshold === 'none'
+                  ? `Low confidence still answers from the manual. A ticket is offered only when the manuals do not contain the fact. Set in ${config.source}.`
+                  : `Below ${config.confidence_threshold}, the desk does not guess. It offers a ticket. Set in ${config.source}.`}
               </p>
             </>
           ) : (

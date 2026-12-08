@@ -128,9 +128,11 @@ export default function Review({ ticketId, onHome, onDesk }: Props) {
             <p className="section-label">Review</p>
             <h1>{open ? open.id : 'Ticket'}</h1>
           </div>
-          <span className={`desk-pill desk-pill-${delivery?.state || 'not_delivered'}`}>
-            {deliveryLabel(delivery)}
-          </span>
+          {open ? (
+            <span className={`desk-pill desk-pill-${delivery?.state || 'not_delivered'}`}>
+              {deliveryLabel(delivery)}
+            </span>
+          ) : null}
         </header>
 
         <div className="desk-log">

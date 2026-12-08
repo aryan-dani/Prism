@@ -2395,6 +2395,10 @@ a:focus-visible {
   max-width: 100%;
 }
 
+.desk-action-meta .chip.source {
+  text-transform: none;
+}
+
 .desk-raise {
   border: 1px solid var(--line-strong);
   background: var(--panel-strong);

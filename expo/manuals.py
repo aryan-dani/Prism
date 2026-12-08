@@ -59,6 +59,31 @@ def file_product(filename: str) -> str | None:
     return None
 
 
+def feature_phrases(question: str) -> list[str]:
+    """Consecutive content words, such as 'power save', ignoring the product name."""
+    words = [
+        word
+        for word in re.findall(r"[a-z]{4,}", (question or "").lower())
+        if word not in _FOLLOW_STOP and word not in _PRODUCT_WORDS
+    ]
+    return [f"{left} {right}" for left, right in zip(words, words[1:])]
+
+
+def _heading_hit(text: str, phrase: str) -> bool:
+    return re.search(rf"(^|\n)\s*{re.escape(phrase)}\b", (text or "").lower()) is not None
+
+
+def heading_passage(question: str, chunks: list) -> tuple[str, str, str] | None:
+    """The manual paragraph that starts with a feature the question names."""
+    for phrase in feature_phrases(question):
+        for chunk in chunks:
+            filename = str(chunk.metadata.get("filename") or "Manual")
+            for paragraph in _paragraphs(chunk.text or ""):
+                if _heading_hit(paragraph, phrase) or paragraph.lower().startswith(phrase):
+                    return filename, paragraph, phrase
+    return None
+
+
 def symptom_pattern(question: str) -> re.Pattern[str] | None:
     text = question or ""
     if re.search(r"heat|warm", text, re.IGNORECASE):
@@ -105,10 +130,11 @@ def rank_manual_indexes(
         if product and file_product(filename) != product:
             continue
         text = docs[index] or ""
+        bonus = 50.0 if any(_heading_hit(text, phrase) for phrase in feature_phrases(question)) else 0.0
         if pattern and pattern.search(text):
-            hits.append((index, float(score)))
+            hits.append((index, float(score) + bonus))
         else:
-            rest.append((index, float(score)))
+            rest.append((index, float(score) + bonus))
     hits.sort(key=lambda item: -item[1])
     rest.sort(key=lambda item: -item[1])
     chosen = hits if hits else rest
@@ -303,7 +329,7 @@ def lexical_passages(question: str, chunks: list, *, limit: int = 2) -> list[tup
     words = [
         word
         for word in re.findall(r"[a-z]{4,}", (question or "").lower())
-        if word not in _FOLLOW_STOP
+        if word not in _FOLLOW_STOP and word not in _PRODUCT_WORDS
     ]
     if len(words) < 2:
         return []
@@ -389,6 +415,16 @@ def ground_manual_answer(question: str, chunks: list, answer, earlier: list[str]
     Nothing here adds a repair step that is not in the chunk.
     """
     if not chunks:
+        return answer
+    named = heading_passage(question, chunks)
+    if named and named[2] not in (getattr(answer, "direct_answer", "") or "").lower():
+        filename, paragraph, _phrase = named
+        answer.direct_answer = f"{filename}: {paragraph}"
+        answer.no_answer = False
+        answer.confidence = "low"
+        answer.key_facts = []
+        answer.steps = []
+        answer.sources = _urls(chunks, filename)
         return answer
     ready = prepared_refusal(question, chunks, earlier)
     if ready is not None:

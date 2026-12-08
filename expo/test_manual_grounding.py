@@ -39,6 +39,21 @@ class ManualGroundingTest(unittest.TestCase):
         self.assertIn("heated seat", answer.direct_answer.lower())
         self.assertNotIn("does not contain", answer.direct_answer.lower())
 
+    def test_power_save_quotes_the_feature_not_the_power_button(self) -> None:
+        question = "What does Power Save do on the Numi toilet?"
+        chunks = retrieve_manuals(question)
+        self.assertTrue(chunks)
+        self.assertIn("power save", chunks[0].text.lower())
+        answer = ground_manual_answer(
+            question,
+            chunks,
+            _Answer("Numi User-manual.pdf: Turn the power off and wait 10 seconds."),
+        )
+        self.assertIn("power save", answer.direct_answer.lower())
+        self.assertIn("heated seat", answer.direct_answer.lower())
+        self.assertNotIn("10 seconds", answer.direct_answer.lower())
+        self.assertFalse(answer.no_answer)
+
     def test_blade_weak_spray_chunk_names_the_clogged_tip(self) -> None:
         chunks = retrieve_manuals("the blade spray is weak")
         self.assertTrue(chunks)
