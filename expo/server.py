@@ -9,12 +9,15 @@ Mayhem chat stays on mayhem.api.
 from __future__ import annotations
 
 import json
+import queue
 import sys
+import threading
 from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 EXPO_ROOT = Path(__file__).resolve().parent
@@ -142,6 +145,54 @@ def conversation_ask(conversation_id: str, body: AskRequest):
         return ask_in_conversation(conversation_id, body.message)
     except Exception as exc:
         raise _desk_error(exc) from exc
+
+
+@app.post("/conversations/{conversation_id}/ask/stream")
+def conversation_ask_stream(conversation_id: str, body: AskRequest):
+    """Stream reply text into the same case. The done event is the saved turn."""
+    events: queue.Queue = queue.Queue()
+
+    def on_token(delta: str) -> None:
+        if delta:
+            events.put(("token", delta))
+
+    def on_replace(text: str) -> None:
+        events.put(("replace", text))
+
+    def worker() -> None:
+        try:
+            result = ask_in_conversation(
+                conversation_id,
+                body.message,
+                on_token=on_token,
+                on_replace=on_replace,
+            )
+            events.put(("done", result))
+        except Exception as exc:  # noqa: BLE001 — the stream has to report it
+            message = exc.message if isinstance(exc, DeskError) else str(exc)
+            events.put(("error", message))
+        finally:
+            events.put(None)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def generate():
+        while True:
+            item = events.get()
+            if item is None:
+                break
+            kind, payload = item
+            if kind == "token":
+                data = json.dumps({"text": payload})
+            elif kind == "replace":
+                data = json.dumps({"text": payload})
+            elif kind == "done":
+                data = json.dumps(payload)
+            else:
+                data = json.dumps({"message": payload})
+            yield f"event: {kind}\ndata: {data}\n\n"
+
+    return StreamingResponse(generate(), media_type="text/event-stream")
 
 
 @app.get("/tickets")

@@ -11,8 +11,39 @@ export const ENDPOINT_MS = 450
 export const FIRST_WORD_MARK_MS = 200
 
 export const LISTEN_RESTART_MS = 180
-export const VAD_ARM_MS = 220
-export const VAD_HOT_FRAMES = 6
+/** Measure the speaker leak before any barge-in gate is armed. */
+export const VAD_ARM_MS = 450
+/** About half a second of input that is clearly louder than playback. */
+export const VAD_HOT_FRAMES = 28
+
+export function playbackGate(floor: number): number {
+  return Math.max(0.18, floor * 2.6)
+}
+
+export function isClearSpeech(transcript: string): boolean {
+  const words = transcript
+    .trim()
+    .split(/\s+/)
+    .map((word) => word.replace(/[^a-z0-9]/gi, ''))
+    .filter((word) => word.length >= 2 && /[a-z]/i.test(word))
+  if (words.length >= 2) return true
+  return words.length === 1 && words[0].length >= 4
+}
+
+export function isSpokenEcho(heard: string, spoken: string): boolean {
+  const norm = (value: string) => value.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+  const heardNorm = norm(heard)
+  const spokenNorm = norm(spoken)
+  if (!heardNorm) return true
+  if (!spokenNorm) return false
+  if (spokenNorm.includes(heardNorm)) return true
+  const heardWords = new Set(heardNorm.split(' ').filter((word) => word.length >= 3))
+  if (heardWords.size === 0) return true
+  const spokenWords = new Set(spokenNorm.split(' '))
+  let overlap = 0
+  for (const word of heardWords) if (spokenWords.has(word)) overlap += 1
+  return overlap / heardWords.size >= 0.6
+}
 
 export type SpeechResultRow = {
   0?: { transcript?: string }

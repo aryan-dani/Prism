@@ -1,0 +1,344 @@
+"""Product-scoped manual retrieval and answers that stay inside those chunks.
+
+The BM25 file mixes every manual. A question that names Numi, Blade, Sensate,
+or the smart fan must not be answered from a different product, and a refusal
+is only honest when the named manual does not contain the passage.
+"""
+
+from __future__ import annotations
+
+import re
+
+_DENIAL = re.compile(
+    r"do not contain|does not contain|do not establish|does not establish|"
+    r"not contain troubleshooting|no troubleshooting|will not guess|"
+    r"context does not|manuals do not|not in the (context|manual)",
+    re.IGNORECASE,
+)
+
+_INSTALL = re.compile(
+    r"\bhow do i\b|\binstall\b|\bmount\b|\bseat the\b|\bseating\b",
+    re.IGNORECASE,
+)
+
+_INSTALL_IN_MANUAL = re.compile(
+    r"\b(installation instructions|install the|mounting bracket|seat the|seating the)\b",
+    re.IGNORECASE,
+)
+
+_PAGE_NOISE = re.compile(r"^(Kohler Co\.|PROOF|\d+\s+Kohler)", re.IGNORECASE)
+
+
+def named_product(question: str) -> str | None:
+    text = question or ""
+    if re.search(r"\bsensate\b", text, re.IGNORECASE):
+        return "sensate"
+    if re.search(r"\bnumi\b", text, re.IGNORECASE):
+        return "numi"
+    if re.search(r"\bblade\b", text, re.IGNORECASE):
+        return "blade"
+    if re.search(r"bath(?:room)? fan|\bsmart fan\b|\bsfc\b", text, re.IGNORECASE):
+        return "fan"
+    if re.search(r"\bbidet\b|\bcleansing seat\b", text, re.IGNORECASE):
+        return "blade"
+    if re.search(r"\btoilet\b", text, re.IGNORECASE):
+        return "numi"
+    return None
+
+
+def file_product(filename: str) -> str | None:
+    name = (filename or "").lower()
+    if "sensate" in name:
+        return "sensate"
+    if "numi" in name:
+        return "numi"
+    if "blade" in name:
+        return "blade"
+    if name.startswith("sfc"):
+        return "fan"
+    return None
+
+
+def symptom_pattern(question: str) -> re.Pattern[str] | None:
+    text = question or ""
+    if re.search(r"heat|warm", text, re.IGNORECASE):
+        return re.compile(r"heated seat|heating option|seat temperature", re.IGNORECASE)
+    if re.search(r"spray|weak|clog", text, re.IGNORECASE):
+        return re.compile(
+            r"clogged|spray performance|spray tip|spray wand|filter screen|low or no water flow",
+            re.IGNORECASE,
+        )
+    return None
+
+
+def rank_manual_indexes(
+    docs: list[str],
+    metas: list[dict],
+    scores: list[float],
+    question: str,
+) -> list[int]:
+    """Manual chunks for this question, symptom passages first."""
+    product = named_product(question)
+    pattern = symptom_pattern(question)
+    hits: list[tuple[int, float]] = []
+    rest: list[tuple[int, float]] = []
+    for index, score in enumerate(scores):
+        if float(score) <= 0:
+            continue
+        meta = metas[index] or {}
+        if int(meta.get("source_priority") or 0) < 100:
+            continue
+        filename = str(meta.get("filename") or "")
+        if product and file_product(filename) != product:
+            continue
+        text = docs[index] or ""
+        if pattern and pattern.search(text):
+            hits.append((index, float(score)))
+        else:
+            rest.append((index, float(score)))
+    hits.sort(key=lambda item: -item[1])
+    rest.sort(key=lambda item: -item[1])
+    chosen = hits if hits else rest
+    return [index for index, _score in chosen]
+
+
+def _paragraphs(text: str) -> list[str]:
+    lines: list[str] = []
+    for raw in (text or "").splitlines():
+        line = re.sub(r"\s+", " ", raw).strip()
+        if not line or line.startswith("[") or _PAGE_NOISE.match(line):
+            continue
+        lines.append(line)
+    paragraphs: list[str] = []
+    buffer: list[str] = []
+    for line in lines:
+        if len(line.split()) <= 2 and not line.endswith((".", "!", "?", ":")):
+            if buffer:
+                paragraphs.append(" ".join(buffer))
+                buffer = []
+            continue
+        buffer.append(line)
+        if line.endswith((".", "!", "?")):
+            paragraphs.append(" ".join(buffer))
+            buffer = []
+    if buffer:
+        paragraphs.append(" ".join(buffer))
+    return paragraphs
+
+
+def _passage_rank(text: str) -> int:
+    low = text.lower()
+    score = 0
+    if "clogged" in low:
+        score += 5
+    if "spray performance" in low or "reduction in spray" in low:
+        score += 5
+    if "heated seat" in low or "heating option" in low:
+        score += 5
+    if "seat temperature" in low:
+        score += 4
+    if low.startswith("caution") or "excessive force" in low:
+        score -= 4
+    return score
+
+
+def _too_similar(left: str, right: str) -> bool:
+    left_words = {word for word in left.lower().split() if len(word) > 3}
+    right_words = {word for word in right.lower().split() if len(word) > 3}
+    if not left_words or not right_words:
+        return False
+    return len(left_words & right_words) / min(len(left_words), len(right_words)) >= 0.6
+
+
+def passages(chunks: list, pattern: re.Pattern[str] | None, *, limit: int = 3) -> list[tuple[str, str]]:
+    if pattern is None:
+        return []
+    found: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for chunk in chunks:
+        filename = str(chunk.metadata.get("filename") or "Manual")
+        blocks = _paragraphs(chunk.text or "")
+        for index, paragraph in enumerate(blocks):
+            if not pattern.search(paragraph):
+                continue
+            taken = [paragraph]
+            for nxt in blocks[index + 1 : index + 5]:
+                if pattern.search(nxt) or re.search(
+                    r"\b(Press|Raise|Clean|Turn|Flush|Reinstall|Remove|Inspect|Replace)\b",
+                    nxt,
+                ):
+                    taken.append(nxt)
+                else:
+                    break
+            body = " ".join(taken).strip()
+            if not body or body[:180] in seen:
+                continue
+            if any(_too_similar(body, previous) for _name, previous in found):
+                continue
+            seen.add(body[:180])
+            found.append((filename, body))
+    found.sort(key=lambda item: -_passage_rank(item[1]))
+    best = _passage_rank(found[0][1]) if found else 0
+    if best >= 3:
+        found = [item for item in found if _passage_rank(item[1]) >= 3]
+    trimmed: list[tuple[str, str]] = []
+    for item in found:
+        if any(_too_similar(item[1], previous) for _name, previous in trimmed):
+            continue
+        trimmed.append(item)
+        if len(trimmed) >= limit:
+            break
+    return trimmed
+
+
+def _urls(chunks: list, filename: str | None = None) -> list[str]:
+    urls: list[str] = []
+    for chunk in chunks:
+        name = str(chunk.metadata.get("filename") or "")
+        if filename and name != filename:
+            continue
+        url = str(chunk.metadata.get("source_url") or "").strip()
+        if url and url not in urls:
+            urls.append(url)
+    return urls
+
+
+def _topics(chunks: list) -> list[str]:
+    blob = "\n".join(chunk.text or "" for chunk in chunks).lower()
+    topics = []
+    for label, needle in (
+        ("controller firmware", "firmware"),
+        ("valve state", "valve"),
+        ("telemetry", "telemetry"),
+    ):
+        if needle in blob:
+            topics.append(label)
+    return topics
+
+
+def _uses_passage(answer_text: str, rows: list[tuple[str, str]]) -> bool:
+    blob = (answer_text or "").lower()
+    markers = (
+        "heated seat",
+        "heating option",
+        "seat temperature",
+        "clogged",
+        "spray performance",
+        "spray tip",
+        "spray wand",
+        "filter screen",
+    )
+    passage_blob = " ".join(text for _name, text in rows).lower()
+    return any(marker in blob and marker in passage_blob for marker in markers)
+
+
+def ground_manual_answer(question: str, chunks: list, answer):
+    """Keep a model answer that uses the chunk. Replace a refusal that denies it.
+
+    Install questions with no install steps stay a refusal and name the file.
+    Nothing here adds a repair step that is not in the chunk.
+    """
+    if not chunks:
+        return answer
+    filename = str(chunks[0].metadata.get("filename") or "the manual")
+    if _INSTALL.search(question or "") and not any(
+        _INSTALL_IN_MANUAL.search(chunk.text or "") for chunk in chunks
+    ):
+        topics = _topics(chunks)
+        covered = ", ".join(topics) if topics else "the topics printed in that file"
+        product = named_product(question)
+        if product == "sensate":
+            missing = "steps for seating or installing the faucet"
+        else:
+            missing = "installation steps for that request"
+        answer.direct_answer = (
+            f"{filename} is the {product or 'matching'} file in this index. It covers {covered}. "
+            f"It does not include {missing}."
+        )
+        answer.no_answer = True
+        answer.confidence = "low"
+        answer.key_facts = []
+        answer.steps = []
+        answer.sources = _urls(chunks, filename)
+        return answer
+
+    rows = passages(chunks, symptom_pattern(question))
+    denial = bool(getattr(answer, "no_answer", False)) or bool(
+        _DENIAL.search(getattr(answer, "direct_answer", "") or "")
+    )
+    if rows and (denial or not _uses_passage(getattr(answer, "direct_answer", "") or "", rows)):
+        cited = rows[0][0]
+        answer.direct_answer = f"{cited}: " + " ".join(text for _name, text in rows)
+        answer.no_answer = False
+        answer.confidence = "low"
+        answer.key_facts = []
+        answer.steps = []
+        answer.sources = _urls(chunks, cited)
+        return answer
+    if not getattr(answer, "sources", None):
+        answer.sources = _urls(chunks, filename)
+    return answer
+
+
+class DirectAnswerTap:
+    """Pull the direct_answer string out of a streaming JSON object."""
+
+    def __init__(self) -> None:
+        self._buf = ""
+        self._started = False
+        self.done = False
+        self.value = ""
+
+    def feed(self, piece: str) -> list[str]:
+        if self.done or not piece:
+            return []
+        self._buf += piece
+        if not self._started:
+            match = re.search(r'"direct_answer"\s*:\s*"', self._buf)
+            if not match:
+                if len(self._buf) > 8000:
+                    self._buf = self._buf[-200:]
+                return []
+            self._started = True
+            self._buf = self._buf[match.end() :]
+        out: list[str] = []
+        index = 0
+        while index < len(self._buf):
+            char = self._buf[index]
+            if char == "\\":
+                if index + 1 >= len(self._buf):
+                    break
+                nxt = self._buf[index + 1]
+                out.append({"n": "\n", "t": "\t", '"': '"', "\\": "\\", "/": "/"}.get(nxt, nxt))
+                index += 2
+                continue
+            if char == '"':
+                self.done = True
+                index += 1
+                break
+            out.append(char)
+            index += 1
+        self._buf = self._buf[index:]
+        if not out:
+            return []
+        delta = "".join(out)
+        self.value += delta
+        return [delta]
+
+
+def slice_text(text: str, *, size: int = 24) -> list[str]:
+    words = (text or "").split(" ")
+    if not words:
+        return []
+    pieces: list[str] = []
+    current = ""
+    for word in words:
+        addition = word if not current else f" {word}"
+        if current and len(current) + len(addition) > size:
+            pieces.append(current)
+            current = word
+        else:
+            current += addition
+    if current:
+        pieces.append(current)
+    return pieces

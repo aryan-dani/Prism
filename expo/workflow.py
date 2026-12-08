@@ -55,30 +55,23 @@ def _boot() -> None:
 def retrieve_manuals(question: str, *, top_k: int = 6) -> list:
     from prism.core.store import RetrievedChunk, tokenize
 
+    from expo.manuals import rank_manual_indexes
+
     with INDEX.open("rb") as handle:
         data = pickle.load(handle)
     bm25 = data["bm25"]
-    scores = bm25.get_scores(tokenize(question))
-    ranked = sorted(range(len(scores)), key=lambda i: -float(scores[i]))
-    chunks = []
-    for index in ranked:
-        meta = data["metadatas"][index]
-        if int(meta.get("source_priority") or 0) < 100:
-            continue
-        if float(scores[index]) <= 0:
-            continue
-        chunks.append(
-            RetrievedChunk(
-                id=data["ids"][index],
-                text=data["docs"][index],
-                metadata=meta,
-                sparse_rank=len(chunks),
-                fused_score=float(scores[index]),
-            )
+    scores = [float(score) for score in bm25.get_scores(tokenize(question))]
+    chosen = rank_manual_indexes(data["docs"], data["metadatas"], scores, question)[:top_k]
+    return [
+        RetrievedChunk(
+            id=data["ids"][index],
+            text=data["docs"][index],
+            metadata=data["metadatas"][index],
+            sparse_rank=rank,
+            fused_score=scores[index],
         )
-        if len(chunks) >= top_k:
-            break
-    return chunks
+        for rank, index in enumerate(chosen)
+    ]
 
 
 def _asks(question: str, pattern: str) -> bool:
@@ -87,6 +80,8 @@ def _asks(question: str, pattern: str) -> bool:
 
 def _manual_family(filename: str) -> str | None:
     name = (filename or "").lower()
+    if "sensate" in name:
+        return "sensate"
     if name.startswith("sfc"):
         return "fan"
     if "blade" in name:
@@ -97,12 +92,14 @@ def _manual_family(filename: str) -> str | None:
 
 
 def _named_family(question: str) -> str | None:
-    if _asks(question, r"bath(?:room)? fan"):
-        return "fan"
-    if _asks(question, r"bidet|cleansing"):
+    if _asks(question, r"\bsensate\b"):
+        return "sensate"
+    if _asks(question, r"\bblade\b|bidet|cleansing"):
         return "bidet"
     if _asks(question, r"\btoilet\b|\bnumi\b"):
         return "toilet"
+    if _asks(question, r"bath(?:room)? fan|\bsmart fan\b"):
+        return "fan"
     return None
 
 
@@ -125,18 +122,23 @@ def _refuse_cross_product(question: str, answer, chunks: list | None = None):
         if family and _manual_family(str(chunk.metadata.get("filename") or "")) == family
     ).lower()
     reply_l = reply.lower()
-    borrowed = any(
-        phrase in reply_l and phrase not in matched
-        for phrase in ("filter screen", "spray wand", "bath fan", "cr2032", "6 month", "2 year", "bidet")
+    borrowed_phrases = ["filter screen", "spray wand", "cr2032", "6 month", "2 year"]
+    if family != "bidet":
+        borrowed_phrases.append("bidet")
+    if family != "fan":
+        borrowed_phrases.append("bath fan")
+    borrowed = any(phrase in reply_l and phrase not in matched for phrase in borrowed_phrases)
+    procedure = re.search(
+        r"filter screen|flush the toilet|unplug the power|spray wand",
+        reply,
+        re.IGNORECASE,
     )
+    procedure_missing = bool(procedure) and not toilet and procedure.group(0).lower() not in matched
     crossed = (
         borrowed
+        or procedure_missing
         or (re.search(r"bath(?:room)? fan", reply, re.IGNORECASE) and not fan)
         or (re.search(r"intelligent toilet|\bnumi\b", reply, re.IGNORECASE) and not toilet)
-        or (
-            re.search(r"filter screen|flush the toilet|unplug the power|spray wand", reply, re.IGNORECASE)
-            and not toilet
-        )
         or (
             re.search(r"\bCR\d{4}\b|coin battery|button cell", reply, re.IGNORECASE)
             and not fan
@@ -146,7 +148,7 @@ def _refuse_cross_product(question: str, answer, chunks: list | None = None):
             re.search(r"quarter|एक-चौथाई|टाइट", reply, re.IGNORECASE)
             and not fan
             and not toilet
-            and not _asks(question, r"bidet")
+            and not _asks(question, r"bidet|\bblade\b")
         )
     )
     if crossed:
@@ -166,10 +168,24 @@ def _refuse_cross_product(question: str, answer, chunks: list | None = None):
     return answer
 
 
-def _answer(question: str, chunks: list, model: str):
+def _chunk_text(chunk) -> str:
+    if isinstance(chunk, dict):
+        message = chunk.get("message") or {}
+        if isinstance(message, dict):
+            return str(message.get("content") or "")
+        return str(getattr(message, "content", "") or "")
+    message = getattr(chunk, "message", None)
+    if isinstance(message, dict):
+        return str(message.get("content") or "")
+    return str(getattr(message, "content", "") or "")
+
+
+def _answer(question: str, chunks: list, model: str, on_token=None, on_replace=None):
     from prism.core.answer import SYSTEM_PROMPT, CanonicalAnswer, _build_user_prompt
     from prism.core.answer_polish import polish_answer
     from prism.core.ollama_client import get_ollama_client, keep_alive_value
+
+    from expo.manuals import DirectAnswerTap, _DENIAL, ground_manual_answer, slice_text
 
     if not chunks:
         from prism.core.answer import no_context_answer
@@ -198,15 +214,57 @@ def _answer(question: str, chunks: list, model: str):
     options = {"temperature": 0.1, "num_predict": 700, "num_ctx": 8192}
     last_error = "unknown"
     for attempt in range(2):
-        resp = client.chat(
-            model=model,
-            messages=messages,
-            format="json",
-            think=False,
-            options=options,
-            keep_alive=keep_alive_value(),
-        )
-        raw = resp["message"]["content"]
+        tap = DirectAnswerTap()
+        held = ""
+        live = False
+        streamed = ""
+
+        def emit(delta: str) -> None:
+            nonlocal held, live, streamed
+            if not on_token or not delta:
+                return
+            if live:
+                streamed += delta
+                on_token(delta)
+                return
+            held += delta
+            if _DENIAL.search(held):
+                return
+            if len(held) >= 48:
+                live = True
+                streamed += held
+                on_token(held)
+                held = ""
+
+        try:
+            iterator = client.chat(
+                model=model,
+                messages=messages,
+                format="json",
+                think=False,
+                options=options,
+                keep_alive=keep_alive_value(),
+                stream=True,
+            )
+            parts: list[str] = []
+            for piece in iterator:
+                text = _chunk_text(piece)
+                if not text:
+                    continue
+                parts.append(text)
+                for delta in tap.feed(text):
+                    emit(delta)
+            raw = "".join(parts)
+        except TypeError:
+            resp = client.chat(
+                model=model,
+                messages=messages,
+                format="json",
+                think=False,
+                options=options,
+                keep_alive=keep_alive_value(),
+            )
+            raw = resp["message"]["content"]
         try:
             data = json.loads(raw)
             data.setdefault("query", question)
@@ -220,11 +278,21 @@ def _answer(question: str, chunks: list, model: str):
                 for c in chunks
                 if (c.metadata.get("source_url") or "").strip()
             }
-            return _refuse_cross_product(
-                question,
-                polish_answer(answer, user_query=question, allowed_source_urls=allowed or None),
-                chunks,
-            )
+            polished = polish_answer(answer, user_query=question, allowed_source_urls=allowed or None)
+            grounded = ground_manual_answer(question, chunks, polished)
+            final = _refuse_cross_product(question, grounded, chunks)
+            visible = final.direct_answer or ""
+            if on_token and streamed != visible:
+                if streamed and not visible.startswith(streamed):
+                    if on_replace:
+                        on_replace(visible)
+                    else:
+                        on_token(visible)
+                else:
+                    rest = visible[len(streamed) :] if visible.startswith(streamed) else visible
+                    for piece in slice_text(rest):
+                        on_token(piece)
+            return final
         except Exception as exc:  # noqa: BLE001 — one schema repair, then fail soft
             last_error = str(exc)
             messages = [

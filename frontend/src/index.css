@@ -2367,6 +2367,64 @@ a:focus-visible {
   padding: 1rem 1.15rem 0.85rem;
 }
 
+.desk-tabs {
+  display: flex;
+  gap: 0.45rem;
+  margin: 0 0 0.85rem;
+}
+
+.desk-tab {
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--ink);
+  border-radius: var(--radius-pill);
+  padding: 0.4rem 0.9rem;
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.desk-tab.is-comms {
+  border-color: var(--accent-hot);
+  box-shadow: 0 0 0 2px rgba(196, 92, 38, 0.28);
+  font-weight: 650;
+}
+
+.desk-tab.is-selected {
+  background: var(--ink);
+  color: var(--panel-strong);
+}
+
+.desk-comms {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 1.1rem 1.2rem;
+  border: 1px solid var(--accent-hot);
+  border-radius: var(--radius);
+  background: #fff6ee;
+  box-shadow: var(--elev-1);
+}
+
+.desk-comms h2 {
+  margin: 0.25rem 0 0.6rem;
+  font-family: var(--display);
+  font-size: 2rem;
+  font-weight: 400;
+}
+
+.desk-comms-row {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin: 1rem 0;
+}
+
+.desk-comms-heard {
+  margin: 0.4rem 0;
+  font-size: var(--text-md);
+}
+
 .desk-sheet-bar {
   display: flex;
   align-items: flex-end;

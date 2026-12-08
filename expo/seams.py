@@ -15,11 +15,11 @@ def retrieve(question: str, *, top_k: int = 6) -> list:
     return retrieve_manuals(question, top_k=top_k)
 
 
-def generate(question: str, chunks: list, model: str):
+def generate(question: str, chunks: list, model: str, on_token=None, on_replace=None):
     """Answer plug-in. This is the model call."""
     from expo.workflow import _answer
 
-    return _answer(question, chunks, model)
+    return _answer(question, chunks, model, on_token=on_token, on_replace=on_replace)
 
 
 def summarize(turns: list[dict]) -> dict:

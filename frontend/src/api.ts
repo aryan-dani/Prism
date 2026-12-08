@@ -580,6 +580,66 @@ export function askExpoCase(id: string, message: string) {
   })
 }
 
+export type ExpoAskResult = {
+  conversation: ExpoCase
+  turn: ExpoTurn
+  model?: string | null
+  confidence_threshold: string
+}
+
+export async function askExpoCaseStream(
+  id: string,
+  message: string,
+  handlers: {
+    onToken: (text: string) => void
+    onReplace: (text: string) => void
+  },
+): Promise<ExpoAskResult> {
+  const url = expoUrl(`/conversations/${id}/ask/stream`)
+  let res: Response
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message }),
+      signal: AbortSignal.timeout(180_000),
+    })
+  } catch {
+    throw new Error('Expo desk did not answer.')
+  }
+  if (!res.ok || !res.body) throw new Error(await expoError(res, `Expo request failed (${res.status})`))
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let doneResult: ExpoAskResult | null = null
+  const consume = (block: string) => {
+    const event = /event:\s*(\S+)/.exec(block)?.[1]
+    const data = block
+      .split('\n')
+      .filter((line) => line.startsWith('data:'))
+      .map((line) => line.slice(5).trimStart())
+      .join('\n')
+    if (!event || !data) return
+    const payload = JSON.parse(data) as { text?: string; message?: string } & ExpoAskResult
+    if (event === 'token' && payload.text) handlers.onToken(payload.text)
+    else if (event === 'replace') handlers.onReplace(payload.text || '')
+    else if (event === 'error') throw new Error(payload.message || 'The desk could not finish')
+    else if (event === 'done') doneResult = payload
+  }
+  while (true) {
+    const read = await reader.read()
+    if (read.done) break
+    buffer += decoder.decode(read.value, { stream: true })
+    const blocks = buffer.split('\n\n')
+    buffer = blocks.pop() || ''
+    for (const block of blocks) consume(block)
+  }
+  if (buffer.trim()) consume(buffer)
+  if (!doneResult) throw new Error('Expo desk closed the stream before the reply was saved.')
+  return doneResult
+}
+
 export function raiseExpoTicket(conversationId: string, turnId: string) {
   return expoFetch<{
     ticket_id: string

@@ -36,6 +36,8 @@ MANUAL_BM25 = INDEX_ROOT / "bm25.pkl"
 _WORD = re.compile(r"[a-z0-9]+")
 LOCK = threading.RLock()
 IN_FLIGHT: set[str] = set()
+# Bump when a cached reply would hide a retrieval or grounding fix.
+ANSWER_REVISION = 2
 
 
 class DeskError(Exception):
@@ -295,6 +297,8 @@ def lookup_cache(question: str, config: dict) -> dict | None:
         if found_key is None:
             return None
         entry = entries[found_key]
+        if int(entry.get("revision") or 0) != ANSWER_REVISION:
+            return None
         # A ticket stored while no_answer was treated as below the floor is not
         # a decision about this floor. Ignore it so the answer can be served.
         if entry.get("offer_ticket") and not _below_floor(str(entry.get("confidence") or "none"), config):
@@ -321,6 +325,7 @@ def store_cache(question: str, decided: dict, config: dict) -> None:
         cache = _load_cache()
         previous = cache["entries"].get(key) or {}
         cache["entries"][key] = {
+            "revision": ANSWER_REVISION,
             "normalized": normalized,
             "threshold": config["confidence_threshold"],
             "hits": int(previous.get("hits") or 1),
@@ -445,7 +450,16 @@ def _finish_pending(conversation_id: str) -> None:
         _store_state(state)
 
 
-def ask_in_conversation(conversation_id: str, message: str) -> dict:
+def _emit_reply(on_token, text: str) -> None:
+    if not on_token or not text:
+        return
+    from expo.manuals import slice_text
+
+    for piece in slice_text(text):
+        on_token(piece)
+
+
+def ask_in_conversation(conversation_id: str, message: str, on_token=None, on_replace=None) -> dict:
     from expo.support import answer_question
 
     question = (message or "").strip()
@@ -480,9 +494,18 @@ def ask_in_conversation(conversation_id: str, message: str) -> dict:
         cached = lookup_cache(question, config)
         if cached:
             decided = cached
+            _emit_reply(on_token, str(decided.get("reply") or ""))
         else:
             model = _model_name()
-            decided = apply_threshold(answer_question(question, model=model), config)
+            decided = apply_threshold(
+                answer_question(
+                    question,
+                    model=model,
+                    on_token=on_token,
+                    on_replace=on_replace,
+                ),
+                config,
+            )
             decided["cached"] = False
             store_cache(question, decided, config)
         support_id = _new_id()

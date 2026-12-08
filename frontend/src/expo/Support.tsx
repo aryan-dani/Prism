@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  askExpoCase,
+  askExpoCaseStream,
   createExpoCase,
   getExpoCase,
   getExpoConfig,
@@ -73,6 +73,8 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
   const [raising, setRaising] = useState<string | null>(null)
   const [canListen, setCanListen] = useState(false)
   const [canSpeak, setCanSpeak] = useState(false)
+  const [panel, setPanel] = useState<'case' | 'comms'>('case')
+  const [awaitingToken, setAwaitingToken] = useState(false)
 
   const activeIdRef = useRef<string | null>(null)
   const revisions = useRef<Record<string, number>>({})
@@ -83,6 +85,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
   const sheetRef = useRef<HTMLDivElement>(null)
   const sendRef = useRef<(text: string, options?: { speak?: boolean; startedAt?: number }) => void>(() => {})
   const speechRef = useRef<LiveSpeech | null>(null)
+  const streamingRef = useRef<Record<string, ExpoTurn | null>>({})
 
   useEffect(() => {
     const speech = createLiveSpeech({
@@ -112,7 +115,9 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
       const rest = prev.filter((item) => item.id !== conv.id)
       return [summary, ...rest].sort((a, b) => ((a.updated_at || '') < (b.updated_at || '') ? 1 : -1))
     })
-    if (activeIdRef.current === conv.id && conv.turns) setTurns(conv.turns)
+    if (activeIdRef.current === conv.id && conv.turns && !streamingRef.current[conv.id]) {
+      setTurns(conv.turns)
+    }
   }
 
   acceptRef.current = (conv: ExpoCase) => {
@@ -191,7 +196,8 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
     const armed = speech?.arm() ?? 0
     setDraft('')
     setHeard('')
-    setStatus('Thinking…')
+    setStatus('Reading the manuals…')
+    setAwaitingToken(true)
     if (!caseId) {
       try {
         const created = await createExpoCase()
@@ -222,8 +228,28 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
         },
       ])
     }
+    const localId = `local-stream-${crypto.randomUUID()}`
+    let streamed = ''
+    const showToken = (next: string, replace = false) => {
+      streamed = replace ? next : streamed + next
+      const partial: ExpoTurn = {
+        id: localId,
+        role: 'support',
+        text: streamed,
+        at: new Date().toISOString(),
+      }
+      streamingRef.current[sentId] = partial
+      setAwaitingToken(false)
+      if (activeIdRef.current === sentId) {
+        setTurns((prev) => [...prev.filter((turn) => turn.id !== localId), partial])
+      }
+    }
     try {
-      const result = await askExpoCase(sentId, message)
+      const result = await askExpoCaseStream(sentId, message, {
+        onToken: (delta) => showToken(delta),
+        onReplace: (text) => showToken(text, true),
+      })
+      streamingRef.current[sentId] = null
       acceptRef.current(result.conversation)
       if (speech?.isArmed(armed) ?? true) {
         if (result.turn.cached) setStatus('Answered from the frequent-question cache')
@@ -238,6 +264,8 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
         setStatus(err instanceof Error ? err.message : 'The desk could not finish')
       }
     } finally {
+      streamingRef.current[sentId] = null
+      setAwaitingToken(false)
       markThinking(sentId, false)
       const queued = queuedRef.current
       queuedRef.current = null
@@ -298,7 +326,13 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
   }
 
   const active = cases.find((item) => item.id === activeId) ?? null
-  const phase = listening ? 'Listening… pause to send' : speaking ? 'Speaking… talk to interrupt' : activePending ? 'Thinking…' : ''
+  const phase = listening
+    ? 'Listening… pause to send'
+    : speaking
+      ? 'Speaking… talk to interrupt'
+      : awaitingToken
+        ? 'Reading the manuals…'
+        : ''
   const placeholder = phase || 'Describe the fixture and what it is doing'
   const composer = listening ? heard || draft : draft
   const speech = speechRef.current
@@ -350,25 +384,29 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
             <p className="desk-note">The floor loads from expo/desk_config.json.</p>
           )}
         </div>
-        <div className="desk-floor">
-          <p className="section-label">Voice</p>
-          <p className="desk-note">
-            Live voice uses this browser's microphone and speakers, so it stays off the showfloor card. Speak,
-            then pause. The desk answers from the first sentence. Speak over it to interrupt.
-          </p>
-          {firstWordMs !== null && (
-            <p className="desk-note" data-first-word-ms={firstWordMs}>
-              First spoken word in {firstWordMs} ms.
-            </p>
-          )}
-          {!canListen && (
-            <p className="desk-note">This browser has no speech recognizer. Typed questions still work.</p>
-          )}
-          {!canSpeak && <p className="desk-note">This browser will not speak replies. The text still appears on the case.</p>}
-        </div>
       </aside>
 
       <section className="desk-sheet" aria-label="Support case">
+        <div className="desk-tabs" role="tablist" aria-label="Case and communications">
+          <button
+            type="button"
+            role="tab"
+            className={`desk-tab${panel === 'case' ? ' is-selected' : ''}`}
+            aria-selected={panel === 'case'}
+            onClick={() => setPanel('case')}
+          >
+            Case
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className={`desk-tab is-comms${panel === 'comms' ? ' is-selected' : ''}`}
+            aria-selected={panel === 'comms'}
+            onClick={() => setPanel('comms')}
+          >
+            Communications
+          </button>
+        </div>
         <header className="desk-sheet-bar">
           <div>
             <p className="section-label">Case</p>
@@ -379,7 +417,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
           </span>
         </header>
 
-        <div className="desk-log" ref={sheetRef} aria-live="polite" aria-busy={activePending}>
+        <div className="desk-log" ref={sheetRef} hidden={panel !== 'case'} aria-live="polite" aria-busy={awaitingToken}>
           {turns.length === 0 && !activePending && (
             <div className="desk-empty">
               <h2>The desk is clear.</h2>
@@ -405,9 +443,13 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
                   {turn.confidence && (
                     <span className={`chip conf ${confidenceTone(turn.confidence)}`}>{turn.confidence} confidence</span>
                   )}
+                  {turn.sources?.map((source) => (
+                    <span className="chip source" key={source.source_url || source.title}>
+                      {source.title}
+                    </span>
+                  ))}
                   {turn.cached && <span className="chip">Cached</span>}
                   {turn.ingested && <span className="chip">In the Expo index</span>}
-                  {turn.used_manuals && <span className="chip">Manuals</span>}
                 </div>
               )}
               {turn.sources && turn.sources.length > 0 && (
@@ -452,7 +494,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
               {turn.ticket_id && !turn.ticket_summary && <p className="desk-ticket-id">Ticket {turn.ticket_id}</p>}
             </article>
           ))}
-          {activePending && (
+          {awaitingToken && (
             <article className="desk-entry thinking">
               <header>
                 <span className="who">Expo desk</span>
@@ -466,8 +508,50 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
           )}
         </div>
 
+        <section className="desk-comms" hidden={panel !== 'comms'} role="tabpanel" aria-label="Communications">
+          <p className="section-label">Live speech</p>
+          <h2>Talk, then pause.</h2>
+          <p className="desk-note">
+            The microphone and speakers stay on this machine. The desk listens until you pause, then speaks from the
+            first sentence. Playback stops only when you actually talk over it.
+          </p>
+          <div className="desk-comms-row">
+            <button
+              type="button"
+              className={`desk-talk${listening ? ' is-live' : ''}${speaking ? ' is-speaking' : ''}`}
+              aria-pressed={live || speaking}
+              aria-label={speaking ? 'Interrupt the reply' : live ? 'Stop live voice' : 'Start live voice'}
+              disabled={!canListen}
+              onClick={() => {
+                if (speaking) speech?.interrupt()
+                else if (live) {
+                  queuedRef.current = null
+                  speech?.stop()
+                } else speech?.start()
+              }}
+            >
+              <span />
+              <span />
+              <span />
+              <span />
+            </button>
+            <p className="desk-note">{phase || status}</p>
+          </div>
+          {heard && <p className="desk-comms-heard">{heard}</p>}
+          {firstWordMs !== null && (
+            <p className="desk-note" data-first-word-ms={firstWordMs}>
+              First spoken word in {firstWordMs} ms.
+            </p>
+          )}
+          {!canListen && (
+            <p className="desk-note">This browser has no speech recognizer. Typed questions on the case still work.</p>
+          )}
+          {!canSpeak && <p className="desk-note">This browser will not speak replies. The text still appears on the case.</p>}
+        </section>
+
         <form
           className="desk-reply"
+          hidden={panel !== 'case'}
           onSubmit={(event) => {
             event.preventDefault()
             void send(composer, { speak: live })
@@ -495,25 +579,6 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
           <div className="desk-reply-row">
             <p className="desk-note">{phase || status}</p>
             <div className="desk-reply-actions">
-              <button
-                type="button"
-                className={`desk-talk${listening ? ' is-live' : ''}${speaking ? ' is-speaking' : ''}`}
-                aria-pressed={live || speaking}
-                aria-label={speaking ? 'Interrupt the reply' : live ? 'Stop live voice' : 'Start live voice'}
-                disabled={!canListen}
-                onClick={() => {
-                  if (speaking) speech?.interrupt()
-                  else if (live) {
-                    queuedRef.current = null
-                    speech?.stop()
-                  } else speech?.start()
-                }}
-              >
-                <span />
-                <span />
-                <span />
-                <span />
-              </button>
               <button type="submit" className="btn btn-primary" disabled={activePending || !composer.trim()}>
                 Send
               </button>

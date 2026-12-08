@@ -15,7 +15,10 @@ import {
   LISTEN_RESTART_MS,
   VAD_ARM_MS,
   VAD_HOT_FRAMES,
+  isClearSpeech,
+  isSpokenEcho,
   pickEnglishVoice,
+  playbackGate,
   speechRecognitionCtor,
   splitSentences,
   transcriptOf,
@@ -59,6 +62,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   let endpointTimer: number | null = null
   let voicedAt = 0
   let stopVad: (() => void) | null = null
+  let stopBarge: (() => void) | null = null
 
   function clearEndpoint() {
     if (endpointTimer !== null) {
@@ -70,6 +74,8 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   function haltVad() {
     stopVad?.()
     stopVad = null
+    stopBarge?.()
+    stopBarge = null
   }
 
   function bump(): number {
@@ -155,7 +161,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
         raf = window.requestAnimationFrame(tick)
         return
       }
-      const gate = Math.max(0.05, floor * 3)
+      const gate = playbackGate(floor)
       if (rms > gate) {
         hot += 1
         calm = 0
@@ -166,7 +172,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
         }
       } else {
         calm += 1
-        if (calm > 2) hot = 0
+        if (calm > 3) hot = 0
       }
       raf = window.requestAnimationFrame(tick)
     }
@@ -217,6 +223,50 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
       window.speechSynthesis.resume()
       for (const utter of utters) window.speechSynthesis.speak(utter)
     }, 0)
+    watchBarge(text, armed)
+  }
+
+  function watchBarge(spoken: string, armed: number) {
+    stopBarge?.()
+    stopBarge = null
+    const Ctor = speechRecognitionCtor()
+    if (!Ctor) return
+    const rec = new Ctor()
+    rec.continuous = true
+    rec.interimResults = true
+    rec.lang = 'en-IN'
+    rec.onresult = (event) => {
+      if (token !== armed || !speaking) return
+      const heard = transcriptOf(event.results)
+      if (!isClearSpeech(heard) || isSpokenEcho(heard, spoken)) return
+      try {
+        rec.abort()
+      } catch {
+        /* ignore */
+      }
+      interrupt()
+    }
+    rec.onerror = () => {
+      /* empty, no-speech, and aborted events are not an interrupt */
+    }
+    rec.onend = () => {
+      if (token !== armed || !speaking || !live) return
+      window.setTimeout(() => {
+        if (token === armed && speaking) watchBarge(spoken, armed)
+      }, LISTEN_RESTART_MS)
+    }
+    try {
+      rec.start()
+      stopBarge = () => {
+        try {
+          rec.abort()
+        } catch {
+          /* ignore */
+        }
+      }
+    } catch {
+      stopBarge = null
+    }
   }
 
   function listen() {
