@@ -1,7 +1,7 @@
 import { StrictMode, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App.tsx'
-import Support from './expo/Support.tsx'
+import Desk from './expo/Desk.tsx'
 import Landing from './Landing.tsx'
 import Login from './Login.tsx'
 import { clearAuth, getMe, getStoredToken, getStoredUser, warmProduct, type AuthUser } from './api'
@@ -11,9 +11,11 @@ import './index.css'
 type Stage = 'pick' | 'login' | 'mayhem' | 'expo'
 
 function initialStage(): Stage {
+  const hash = window.location.hash
+  if (hash.startsWith('#/review')) return 'expo'
   const saved = readProduct()
-  if (window.location.hash === '#/chat' && saved === 'expo') return 'expo'
-  if (window.location.hash === '#/chat' && saved === 'mayhem') {
+  if (hash === '#/chat' && saved === 'expo') return 'expo'
+  if (hash === '#/chat' && saved === 'mayhem') {
     return getStoredUser() ? 'mayhem' : 'login'
   }
   return 'pick'
@@ -88,7 +90,7 @@ function Root() {
   }, [])
 
   if (stage === 'expo') {
-    return <Support warmNote={warmNote} onHome={backHome} />
+    return <Desk warmNote={warmNote} onHome={backHome} />
   }
 
   if (stage === 'login' || (stage === 'mayhem' && !user)) {

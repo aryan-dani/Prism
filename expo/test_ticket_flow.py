@@ -1,0 +1,223 @@
+"""Ticket summary and the local outbox. These tests never call Ollama."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import expo.desk as desk
+from expo.delivery import CHANNEL, NOT_SENT
+from expo.desk import DeskError, create_conversation, get_conversation, get_ticket, list_tickets, open_ticket
+from expo.summary import NOT_STATED, extract_summary
+
+
+class TicketFlowTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.root = root
+        self._patches = [
+            patch.object(desk, "CONVERSATIONS_PATH", root / "conversations.json"),
+            patch.object(desk, "CACHE_PATH", root / "cache.json"),
+            patch.object(desk, "TICKETS_PATH", root / "tickets.jsonl"),
+            patch.object(desk, "OUTBOX_PATH", root / "outbox.jsonl"),
+            patch.object(desk, "LIVE_CHUNKS", root / "chunks.jsonl"),
+            patch.object(desk, "LIVE_BM25", root / "bm25.pkl"),
+        ]
+        for item in self._patches:
+            item.start()
+
+    def tearDown(self) -> None:
+        for item in reversed(self._patches):
+            item.stop()
+        self._tmp.cleanup()
+
+    def _offer(self, conversation_id: str, turns: list[tuple[str, str]]) -> str:
+        support_id = "support-offer"
+        with desk.LOCK:
+            state = desk._load_state()
+            conv = state["conversations"][conversation_id]
+            for index, (role, text) in enumerate(turns):
+                conv["turns"].append(
+                    {
+                        "id": f"turn-{index}",
+                        "role": role,
+                        "text": text,
+                        "at": desk._now(),
+                        "offer_ticket": role == "support" and index == len(turns) - 1,
+                        "ticket_id": None,
+                    }
+                )
+            conv["turns"][-1]["id"] = support_id
+            desk._store_state(state)
+        return support_id
+
+    def test_summary_covers_product_failure_tried_and_wants(self) -> None:
+        summary = extract_summary(
+            [
+                {"role": "user", "text": "The Blade spray is weak. What should I check first?"},
+                {
+                    "role": "support",
+                    "text": "This sits below the medium confidence floor, so I will not state a repair fact.",
+                },
+                {"role": "user", "text": "I already cleaned the filter and I want a replacement spray head."},
+            ]
+        )
+        self.assertEqual(summary["product"], "Blade")
+        self.assertIn("spray is weak", summary["failed"].lower())
+        self.assertIn("cleaned the filter", summary["tried"].lower())
+        self.assertIn("replacement spray head", summary["wants"].lower())
+        self.assertTrue(summary["text"].startswith("Product: Blade"))
+        self.assertIn("What failed:", summary["text"])
+        self.assertIn("Already tried:", summary["text"])
+        self.assertIn("Customer wants:", summary["text"])
+
+    def test_summary_names_numi_and_leaves_tried_unstated(self) -> None:
+        summary = extract_summary(
+            [{"role": "user", "text": "The Numi seat is not heating. I need a technician."}]
+        )
+        self.assertEqual(summary["product"], "Numi")
+        self.assertIn("not heating", summary["failed"].lower())
+        self.assertEqual(summary["tried"], NOT_STATED)
+        self.assertIn("technician", summary["wants"].lower())
+
+    def test_summary_keeps_desk_steps_the_customer_already_followed(self) -> None:
+        summary = extract_summary(
+            [
+                {"role": "user", "text": "The toilet keeps running."},
+                {"role": "support", "text": "1. Check the flapper.\n2. Turn the water off."},
+                {"role": "user", "text": "I did that. It still runs. I want a replacement flapper."},
+            ]
+        )
+        self.assertEqual(summary["product"], "toilet")
+        self.assertIn("flapper", summary["tried"].lower())
+        self.assertIn("still runs", summary["failed"].lower())
+        self.assertIn("replacement flapper", summary["wants"].lower())
+
+    def test_open_ticket_writes_outbox_and_does_not_email(self) -> None:
+        def refuse_model(*_args, **_kwargs):
+            raise AssertionError("the model was called")
+
+        with (
+            patch("expo.workflow._answer", refuse_model),
+            patch("prism.core.ollama_client.get_ollama_client", refuse_model),
+        ):
+            created = create_conversation()
+            support_id = self._offer(
+                created["id"],
+                [
+                    ("user", "The Blade spray is weak. What should I check first?"),
+                    ("user", "I already cleaned the filter and I want a replacement spray head."),
+                    ("support", "I can raise a ticket and a specialist will follow up."),
+                ],
+            )
+            result = open_ticket(created["id"], support_id)
+        delivery = result["delivery"]
+        self.assertEqual(delivery["state"], "queued")
+        self.assertEqual(delivery["channel"], CHANNEL)
+        self.assertFalse(delivery["sent"])
+        self.assertFalse(delivery["emailed"])
+        self.assertEqual(delivery["detail"], NOT_SENT)
+        stored_line = json.loads((self.root / "outbox.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual(stored_line["summary"]["text"], result["summary"]["text"])
+        self.assertFalse(stored_line["delivery"]["emailed"])
+        stored = get_conversation(created["id"])
+        offer = next(turn for turn in stored["turns"] if turn["id"] == support_id)
+        self.assertEqual(offer["ticket_id"], result["ticket_id"])
+        self.assertEqual(offer["ticket_summary"]["product"], "Blade")
+        again = open_ticket(created["id"], support_id)
+        self.assertEqual(again["ticket_id"], result["ticket_id"])
+        lines = [
+            line
+            for line in (self.root / "outbox.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertEqual(len(lines), 1)
+
+    def test_failed_delivery_leaves_the_case_unticketed(self) -> None:
+        def down(_ticket):
+            raise RuntimeError("kohler down")
+
+        created = create_conversation()
+        support_id = self._offer(
+            created["id"],
+            [
+                ("user", "The Sensate faucet drips."),
+                ("support", "I can raise a ticket."),
+            ],
+        )
+        with patch("expo.delivery.post_to_kohler", down), self.assertRaises(DeskError) as caught:
+            open_ticket(created["id"], support_id)
+        self.assertEqual(caught.exception.status, 502)
+        stored = get_conversation(created["id"])
+        self.assertTrue(all(not turn.get("ticket_id") for turn in stored["turns"]))
+        self.assertFalse((self.root / "outbox.jsonl").exists())
+
+    def test_legacy_ticket_is_not_marked_sent(self) -> None:
+        record = {
+            "id": "tkt_legacy",
+            "conversation_id": "old",
+            "question": "The sink is cracked.",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "status": "open",
+        }
+        (self.root / "tickets.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+        listed = list_tickets()["tickets"]
+        self.assertEqual(listed[0]["id"], "tkt_legacy")
+        self.assertFalse(listed[0]["delivery"]["sent"])
+        self.assertFalse(listed[0]["delivery"]["emailed"])
+        self.assertEqual(listed[0]["delivery"]["state"], "not_delivered")
+        full = get_ticket("tkt_legacy")
+        self.assertEqual(full["transcript"], [])
+        self.assertIn("was not sent", full["delivery"]["detail"])
+
+    def test_review_routes_return_summary_transcript_and_delivery(self) -> None:
+        from fastapi.testclient import TestClient
+
+        from expo.server import app
+
+        created = create_conversation()
+        support_id = self._offer(
+            created["id"],
+            [
+                ("user", "How do I seat the Sensate faucet?"),
+                ("support", "I can raise a ticket."),
+            ],
+        )
+        with TestClient(app) as client:
+            raised = client.post("/tickets", json={"conversation_id": created["id"], "turn_id": support_id})
+            self.assertEqual(raised.status_code, 200)
+            body = raised.json()
+            self.assertEqual(body["summary"]["product"], "Sensate")
+            self.assertFalse(body["delivery"]["emailed"])
+            listing = client.get("/tickets")
+            self.assertEqual(listing.status_code, 200)
+            self.assertEqual(listing.json()["tickets"][0]["id"], body["ticket_id"])
+            detail = client.get(f"/tickets/{body['ticket_id']}")
+            self.assertEqual(detail.status_code, 200)
+            payload = detail.json()
+            self.assertEqual(payload["summary"]["text"], body["summary"]["text"])
+            self.assertTrue(
+                any(turn["role"] == "user" and "Sensate" in turn["text"] for turn in payload["transcript"])
+            )
+            self.assertEqual(payload["delivery"]["channel"], "local_outbox")
+            missing = client.get("/tickets/tkt_missing")
+            self.assertEqual(missing.status_code, 404)
+
+    def test_seams_stay_separate(self) -> None:
+        from expo import seams
+
+        self.assertIsNot(seams.retrieve, seams.generate)
+        self.assertIsNot(seams.generate, seams.deliver)
+        self.assertIsNot(seams.deliver, seams.summarize)
+        summary_source = (desk.EXPO_ROOT / "summary.py").read_text(encoding="utf-8").lower()
+        delivery_source = (desk.EXPO_ROOT / "delivery.py").read_text(encoding="utf-8").lower()
+        self.assertNotIn("ollama", summary_source)
+        self.assertNotIn("ollama", delivery_source)
+
+
+if __name__ == "__main__":
+    unittest.main()

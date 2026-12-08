@@ -29,7 +29,9 @@ from expo.desk import (  # noqa: E402
     create_conversation,
     get_config,
     get_conversation,
+    get_ticket,
     list_conversations,
+    list_tickets,
     live_count,
     open_ticket,
 )
@@ -140,6 +142,19 @@ def conversation_ask(conversation_id: str, body: AskRequest):
         return ask_in_conversation(conversation_id, body.message)
     except Exception as exc:
         raise _desk_error(exc) from exc
+
+
+@app.get("/tickets")
+def ticket_list():
+    return list_tickets()
+
+
+@app.get("/tickets/{ticket_id}")
+def ticket_one(ticket_id: str):
+    try:
+        return get_ticket(ticket_id)
+    except DeskError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
 
 
 @app.post("/tickets")

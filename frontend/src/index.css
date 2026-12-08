@@ -2590,6 +2590,81 @@ a:focus-visible {
   }
 }
 
+.desk-switch {
+  width: 100%;
+}
+
+.desk-handoff {
+  margin-top: 0.75rem;
+  display: grid;
+  gap: 0.55rem;
+  padding: 0.75rem 0.8rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+
+.desk-summary {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: 0.35rem 0.75rem;
+  margin: 0;
+}
+
+.desk-summary dt {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.desk-summary dd {
+  margin: 0;
+  line-height: 1.45;
+}
+
+.desk-delivery {
+  margin: 0;
+  color: var(--warn);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.desk-review-link {
+  justify-self: start;
+  color: var(--accent);
+  font-weight: 700;
+  font-size: var(--text-sm);
+  background: none;
+  border: 0;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.desk-pill-queued,
+.desk-pill-not_delivered,
+.desk-pill-missing {
+  background: #f3e2c4;
+  color: var(--warn);
+}
+
+.desk-transcript-line {
+  padding: 0.55rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.desk-transcript-line .who.customer {
+  color: #2a6f97;
+}
+
+.desk-review-status {
+  margin: 0.55rem 0.2rem 0.15rem;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
 @media (max-width: 900px) {
   .desk {
     grid-template-columns: 1fr;

@@ -38,7 +38,7 @@ def answer_question(question: str, *, model: str) -> dict:
     from prism.core.answer import no_context_answer
     from prism.ingest.chunk import count_tokens
 
-    from expo.workflow import _answer, retrieve_manuals
+    from expo.seams import generate, retrieve
 
     question = (question or "").strip()
     if not question:
@@ -46,7 +46,7 @@ def answer_question(question: str, *, model: str) -> dict:
 
     picked = []
     budget = 2800
-    for chunk in retrieve_manuals(question):
+    for chunk in retrieve(question):
         cost = count_tokens(chunk.text)
         if picked and cost > budget:
             break
@@ -66,7 +66,7 @@ def answer_question(question: str, *, model: str) -> dict:
             "model": model,
         }
 
-    answer = _answer(question, picked, model)
+    answer = generate(question, picked, model)
     sources = []
     seen: set[str] = set()
     for chunk in picked:

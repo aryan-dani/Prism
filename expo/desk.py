@@ -28,12 +28,13 @@ LIVE_ROOT = INDEX_ROOT / "live"
 CONVERSATIONS_PATH = DESK_ROOT / "conversations.json"
 CACHE_PATH = DESK_ROOT / "question_cache.json"
 TICKETS_PATH = DESK_ROOT / "tickets.jsonl"
+OUTBOX_PATH = DESK_ROOT / "outbox.jsonl"
 LIVE_CHUNKS = LIVE_ROOT / "chunks.jsonl"
 LIVE_BM25 = LIVE_ROOT / "bm25.pkl"
 MANUAL_BM25 = INDEX_ROOT / "bm25.pkl"
 
 _WORD = re.compile(r"[a-z0-9]+")
-LOCK = threading.Lock()
+LOCK = threading.RLock()
 IN_FLIGHT: set[str] = set()
 
 
@@ -519,51 +520,103 @@ def ask_in_conversation(conversation_id: str, message: str) -> dict:
     }
 
 
+def _offer_target(conv: dict, turn_id: str | None) -> dict:
+    target = None
+    if turn_id:
+        target = next((turn for turn in conv["turns"] if turn.get("id") == turn_id), None)
+    if target is None:
+        target = next(
+            (
+                turn
+                for turn in reversed(conv["turns"])
+                if turn.get("role") == "support" and turn.get("offer_ticket")
+            ),
+            None,
+        )
+    if target is None or target.get("role") != "support":
+        raise DeskError(400, "This case has no reply waiting on a ticket")
+    if not target.get("offer_ticket") and not target.get("ticket_id"):
+        raise DeskError(400, "This reply is confident enough that it does not need a ticket")
+    return target
+
+
+def _question_before(conv: dict, target: dict) -> str:
+    seen_target = False
+    for turn in reversed(conv["turns"]):
+        if turn.get("id") == target.get("id"):
+            seen_target = True
+            continue
+        if seen_target and turn.get("role") == "user":
+            return str(turn.get("text") or "")
+    return ""
+
+
 def open_ticket(conversation_id: str, turn_id: str | None = None) -> dict:
+    """Summarize the case and hand that summary to the one delivery adapter."""
+    from expo.delivery import get_review
+    from expo.seams import deliver, summarize
+
     with LOCK:
         state = _load_state()
         conv = _require(state, conversation_id)
-        target = None
-        if turn_id:
-            target = next((turn for turn in conv["turns"] if turn.get("id") == turn_id), None)
-        if target is None:
-            target = next(
-                (
-                    turn
-                    for turn in reversed(conv["turns"])
-                    if turn.get("role") == "support" and turn.get("offer_ticket")
-                ),
-                None,
-            )
-        if target is None or target.get("role") != "support":
-            raise DeskError(400, "This case has no reply waiting on a ticket")
-        if not target.get("offer_ticket") and not target.get("ticket_id"):
-            raise DeskError(400, "This reply is confident enough that it does not need a ticket")
+        target = _offer_target(conv, turn_id)
         if target.get("ticket_id"):
-            return {"ticket_id": target["ticket_id"], "conversation": _public(conv, include_turns=True)}
+            existing = get_review(str(target["ticket_id"])) or {}
+            return {
+                "ticket_id": target["ticket_id"],
+                "summary": existing.get("summary") or target.get("ticket_summary"),
+                "delivery": existing.get("delivery") or target.get("ticket_delivery"),
+                "conversation": _public(conv, include_turns=True),
+            }
         ticket_id = "tkt_" + uuid.uuid4().hex[:8]
-        question = ""
-        seen_target = False
-        for turn in reversed(conv["turns"]):
-            if turn.get("id") == target.get("id"):
-                seen_target = True
-                continue
-            if seen_target and turn.get("role") == "user":
-                question = str(turn.get("text") or "")
-                break
-        record = {
+        summary = summarize(conv.get("turns") or [])
+        transcript = [
+            {
+                "role": turn.get("role"),
+                "text": str(turn.get("text") or ""),
+                "at": turn.get("at"),
+            }
+            for turn in conv.get("turns") or []
+            if turn.get("role") in ("user", "support")
+        ]
+        payload = {
             "id": ticket_id,
             "conversation_id": conversation_id,
             "turn_id": target.get("id"),
-            "question": question,
+            "question": _question_before(conv, target),
             "created_at": _now(),
             "status": "open",
+            "summary": summary,
+            "transcript": transcript,
         }
-        TICKETS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with TICKETS_PATH.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        try:
+            delivery = deliver(payload)
+        except Exception as exc:
+            raise DeskError(502, "The ticket stayed on the desk. Delivery did not accept it.") from exc
         target["ticket_id"] = ticket_id
+        target["ticket_summary"] = summary
+        target["ticket_delivery"] = delivery
         conv["revision"] = int(conv.get("revision") or 0) + 1
         conv["updated_at"] = _now()
         _store_state(state)
-        return {"ticket_id": ticket_id, "conversation": _public(conv, include_turns=True)}
+        return {
+            "ticket_id": ticket_id,
+            "summary": summary,
+            "delivery": delivery,
+            "conversation": _public(conv, include_turns=True),
+        }
+
+
+def list_tickets() -> dict:
+    from expo.delivery import list_review
+
+    return list_review()
+
+
+def get_ticket(ticket_id: str) -> dict:
+    from expo.delivery import get_review
+
+    found = get_review(ticket_id)
+    if found is None:
+        raise DeskError(404, "That ticket is not on the desk")
+    return found

@@ -498,6 +498,46 @@ export type ExpoTurn = {
   cache_hits?: number
   ingested?: boolean
   ticket_id?: string | null
+  ticket_summary?: ExpoTicketSummary | null
+  ticket_delivery?: ExpoDelivery | null
+}
+
+export type ExpoTicketSummary = {
+  product: string
+  failed: string
+  tried: string
+  wants: string
+  text: string
+}
+
+export type ExpoDelivery = {
+  state: string
+  channel: string
+  sent: boolean
+  emailed: boolean
+  detail: string
+}
+
+export type ExpoTranscriptTurn = {
+  role: string
+  text: string
+  at?: string
+}
+
+export type ExpoTicketBrief = {
+  id: string
+  conversation_id: string
+  turn_id?: string
+  created_at: string
+  summary: ExpoTicketSummary
+  delivery: ExpoDelivery
+  preview?: string
+}
+
+export type ExpoTicket = ExpoTicketBrief & {
+  transcript: ExpoTranscriptTurn[]
+  question?: string
+  status?: string
 }
 
 export type ExpoCase = {
@@ -541,8 +581,21 @@ export function askExpoCase(id: string, message: string) {
 }
 
 export function raiseExpoTicket(conversationId: string, turnId: string) {
-  return expoFetch<{ ticket_id: string; conversation: ExpoCase }>('/tickets', {
+  return expoFetch<{
+    ticket_id: string
+    conversation: ExpoCase
+    summary?: ExpoTicketSummary
+    delivery?: ExpoDelivery
+  }>('/tickets', {
     method: 'POST',
     body: JSON.stringify({ conversation_id: conversationId, turn_id: turnId }),
   })
+}
+
+export function listExpoTickets() {
+  return expoFetch<{ tickets: ExpoTicketBrief[] }>('/tickets')
+}
+
+export function getExpoTicket(id: string) {
+  return expoFetch<ExpoTicket>(`/tickets/${encodeURIComponent(id)}`)
 }

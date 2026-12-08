@@ -1,6 +1,18 @@
 /** Browser-only voice helpers. Recognition and synthesis stay off the GPU. */
 
+/**
+ * Silence before an utterance is sent.
+ * The 675 ms path is this pause plus speaking sentence 0 on the next turn.
+ * Do not raise it, and do not hold the first sentence for the rest of the reply.
+ */
 export const ENDPOINT_MS = 450
+
+/** Reports onstart. It must not run before speechSynthesis.speak. */
+export const FIRST_WORD_MARK_MS = 200
+
+export const LISTEN_RESTART_MS = 180
+export const VAD_ARM_MS = 220
+export const VAD_HOT_FRAMES = 6
 
 export type SpeechResultRow = {
   0?: { transcript?: string }
