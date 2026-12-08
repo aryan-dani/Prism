@@ -90,7 +90,17 @@ def _answer(question: str, chunks: list, model: str):
 
         return no_context_answer(question, "customer_support")
 
-    user_prompt = _build_user_prompt(question, "customer_support", chunks)
+    user_prompt = _build_user_prompt(
+        question,
+        "customer_support",
+        chunks,
+        extra_notes=[
+            "The homeowner is asking about one product. Use a context chunk only if it describes that same product.",
+            "Do not copy a warranty name, warranty length, part number, battery type, or troubleshooting step from a different Kohler product. If every chunk is about another product, set no_answer to true and confidence to low.",
+            "Do not state whether this customer's order shipped, was delivered, or was paid. The manuals do not contain that. Set no_answer to true and confidence to low, and say a specialist can open a ticket.",
+            "Do not invent where a model number is printed or a warranty length. If the matching manual does not say it, leave it out.",
+        ],
+    )
     client = get_ollama_client()
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
