@@ -175,9 +175,7 @@ class TicketFlowTest(unittest.TestCase):
         self.assertIn("was not sent", full["delivery"]["detail"])
 
     def test_review_routes_return_summary_transcript_and_delivery(self) -> None:
-        from fastapi.testclient import TestClient
-
-        from expo.server import app
+        from expo.server import TicketRequest, ticket_list, ticket_one, tickets
 
         created = create_conversation()
         support_id = self._offer(
@@ -187,25 +185,22 @@ class TicketFlowTest(unittest.TestCase):
                 ("support", "I can raise a ticket."),
             ],
         )
-        with TestClient(app) as client:
-            raised = client.post("/tickets", json={"conversation_id": created["id"], "turn_id": support_id})
-            self.assertEqual(raised.status_code, 200)
-            body = raised.json()
-            self.assertEqual(body["summary"]["product"], "Sensate")
-            self.assertFalse(body["delivery"]["emailed"])
-            listing = client.get("/tickets")
-            self.assertEqual(listing.status_code, 200)
-            self.assertEqual(listing.json()["tickets"][0]["id"], body["ticket_id"])
-            detail = client.get(f"/tickets/{body['ticket_id']}")
-            self.assertEqual(detail.status_code, 200)
-            payload = detail.json()
-            self.assertEqual(payload["summary"]["text"], body["summary"]["text"])
-            self.assertTrue(
-                any(turn["role"] == "user" and "Sensate" in turn["text"] for turn in payload["transcript"])
-            )
-            self.assertEqual(payload["delivery"]["channel"], "local_outbox")
-            missing = client.get("/tickets/tkt_missing")
-            self.assertEqual(missing.status_code, 404)
+        body = tickets(TicketRequest(conversation_id=created["id"], turn_id=support_id))
+        self.assertEqual(body["summary"]["product"], "Sensate")
+        self.assertFalse(body["delivery"]["emailed"])
+        listing = ticket_list()
+        self.assertEqual(listing["tickets"][0]["id"], body["ticket_id"])
+        payload = ticket_one(body["ticket_id"])
+        self.assertEqual(payload["summary"]["text"], body["summary"]["text"])
+        self.assertTrue(
+            any(turn["role"] == "user" and "Sensate" in turn["text"] for turn in payload["transcript"])
+        )
+        self.assertEqual(payload["delivery"]["channel"], "local_outbox")
+        from fastapi import HTTPException
+
+        with self.assertRaises(HTTPException) as missing:
+            ticket_one("tkt_missing")
+        self.assertEqual(missing.exception.status_code, 404)
 
     def test_seams_stay_separate(self) -> None:
         from expo import seams

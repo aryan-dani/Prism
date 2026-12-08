@@ -614,7 +614,8 @@ export async function askExpoCaseStream(
   const decoder = new TextDecoder()
   let buffer = ''
   let doneResult: ExpoAskResult | null = null
-  const consume = (block: string) => {
+  let cached = false
+  const consume = async (block: string) => {
     const event = /event:\s*(\S+)/.exec(block)?.[1]
     const data = block
       .split('\n')
@@ -622,11 +623,32 @@ export async function askExpoCaseStream(
       .map((line) => line.slice(5).trimStart())
       .join('\n')
     if (!event || !data) return
-    const payload = JSON.parse(data) as { text?: string; message?: string } & ExpoAskResult
-    if (event === 'token' && payload.text) handlers.onToken(payload.text)
-    else if (event === 'replace') handlers.onReplace(payload.text || '')
-    else if (event === 'error') throw new Error(payload.message || 'The desk could not finish')
-    else if (event === 'done') doneResult = payload
+    const payload = JSON.parse(data) as { text?: string; cached?: boolean; message?: string } & ExpoAskResult
+    if (event === 'meta') {
+      cached = Boolean(payload.cached)
+      return
+    }
+    if (event === 'token' && payload.text) {
+      handlers.onToken(payload.text)
+      if (!cached) await new Promise((resolve) => setTimeout(resolve, 24))
+      return
+    }
+    if (event === 'replace') {
+      const text = payload.text || ''
+      if (!cached && text.length > 24) {
+        let shown = ''
+        for (const piece of text.split(/(\s+)/)) {
+          shown += piece
+          handlers.onReplace(shown)
+          await new Promise((resolve) => setTimeout(resolve, 24))
+        }
+      } else {
+        handlers.onReplace(text)
+      }
+      return
+    }
+    if (event === 'error') throw new Error(payload.message || 'The desk could not finish')
+    if (event === 'done') doneResult = payload
   }
   while (true) {
     const read = await reader.read()
@@ -634,9 +656,9 @@ export async function askExpoCaseStream(
     buffer += decoder.decode(read.value, { stream: true })
     const blocks = buffer.split('\n\n')
     buffer = blocks.pop() || ''
-    for (const block of blocks) consume(block)
+    for (const block of blocks) await consume(block)
   }
-  if (buffer.trim()) consume(buffer)
+  if (buffer.trim()) await consume(buffer)
   if (!doneResult) throw new Error('Expo desk closed the stream before the reply was saved.')
   return doneResult
 }

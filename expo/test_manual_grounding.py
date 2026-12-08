@@ -83,6 +83,29 @@ class ManualGroundingTest(unittest.TestCase):
         self.assertTrue(refused.no_answer)
         self.assertNotIn("CR2032", refused.direct_answer)
 
+    def test_vague_complaint_asks_which_product(self) -> None:
+        question = "It is not working and I am frustrated."
+        chunks = retrieve_manuals(question)
+        answer = ground_manual_answer(question, chunks, _Answer("Replace the filter and the warranty is 10 years.", no_answer=False))
+        self.assertTrue(answer.no_answer)
+        self.assertIn("which product", answer.direct_answer.lower())
+        self.assertNotIn("10 years", answer.direct_answer)
+        self.assertNotIn("filter", answer.direct_answer.lower())
+
+    def test_missing_seal_code_is_not_replaced_with_power_save(self) -> None:
+        question = "Which Numi page lists the June 2030 showroom heater seal code?"
+        chunks = retrieve_manuals(question)
+        invented = _Answer(
+            "Numi User-manual.pdf: Power Save reduces the heated seat temperature. The seal code is 4491.",
+            no_answer=False,
+        )
+        answer = ground_manual_answer(question, chunks, invented)
+        self.assertTrue(answer.no_answer)
+        self.assertNotIn("4491", answer.direct_answer)
+        self.assertNotIn("Power Save", answer.direct_answer)
+        self.assertIn("does not contain", answer.direct_answer.lower())
+        self.assertTrue(answer.sources)
+
     def test_retract_follow_up_stays_on_the_blade_manual(self) -> None:
         question = "After I extend it, how do I retract the wand?"
         chunks = retrieve_manuals(question, earlier=["How do I clean the Blade spray wand?"])

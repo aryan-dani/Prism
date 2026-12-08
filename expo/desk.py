@@ -37,7 +37,7 @@ _WORD = re.compile(r"[a-z0-9]+")
 LOCK = threading.RLock()
 IN_FLIGHT: set[str] = set()
 # Bump when a cached reply would hide a retrieval or grounding fix.
-ANSWER_REVISION = 3
+ANSWER_REVISION = 4
 
 
 class DeskError(Exception):
@@ -476,7 +476,7 @@ def _emit_reply(on_token, text: str) -> None:
         on_token(piece)
 
 
-def ask_in_conversation(conversation_id: str, message: str, on_token=None, on_replace=None) -> dict:
+def ask_in_conversation(conversation_id: str, message: str, on_token=None, on_replace=None, on_begin=None) -> dict:
     from expo.support import answer_question
 
     question = (message or "").strip()
@@ -513,6 +513,8 @@ def ask_in_conversation(conversation_id: str, message: str, on_token=None, on_re
             prior = list(prior_conv.get("turns") or [])[:-1]
         had_support = any(turn.get("role") == "support" for turn in prior)
         cached = None if had_support else lookup_cache(question, config)
+        if on_begin:
+            on_begin(cached is not None)
         if cached:
             decided = cached
             _emit_reply(on_token, str(decided.get("reply") or ""))

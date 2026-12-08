@@ -175,6 +175,9 @@ def conversation_ask_stream(conversation_id: str, body: AskRequest):
     """Stream reply text into the same case. The done event is the saved turn."""
     events: queue.Queue = queue.Queue()
 
+    def on_begin(cached: bool) -> None:
+        events.put(("meta", {"cached": bool(cached)}))
+
     def on_token(delta: str) -> None:
         if delta:
             events.put(("token", delta))
@@ -189,6 +192,7 @@ def conversation_ask_stream(conversation_id: str, body: AskRequest):
                 body.message,
                 on_token=on_token,
                 on_replace=on_replace,
+                on_begin=on_begin,
             )
             events.put(("done", result))
         except Exception as exc:  # noqa: BLE001 — the stream has to report it
@@ -205,7 +209,9 @@ def conversation_ask_stream(conversation_id: str, body: AskRequest):
             if item is None:
                 break
             kind, payload = item
-            if kind == "token":
+            if kind == "meta":
+                data = json.dumps(payload)
+            elif kind == "token":
                 data = json.dumps({"text": payload})
             elif kind == "replace":
                 data = json.dumps({"text": payload})

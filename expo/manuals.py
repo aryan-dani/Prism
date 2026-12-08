@@ -248,17 +248,54 @@ def _uses_passage(answer_text: str, rows: list[tuple[str, str]]) -> bool:
 _FOLLOW_STOP = {
     "after",
     "again",
+    "about",
+    "could",
     "does",
+    "first",
     "from",
     "have",
+    "other",
+    "please",
+    "should",
     "that",
+    "their",
+    "there",
     "this",
+    "using",
     "what",
     "when",
     "where",
+    "which",
     "with",
+    "would",
     "your",
 }
+
+_PRODUCT_WORDS = {
+    "bathroom",
+    "blade",
+    "faucet",
+    "kohler",
+    "manual",
+    "numi",
+    "sensate",
+    "smart",
+    "toilet",
+}
+
+
+def asked_terms(question: str) -> list[str]:
+    """Content words long enough to be a fact the manual would have to contain."""
+    return [
+        word
+        for word in re.findall(r"[a-z0-9]{5,}", (question or "").lower())
+        if word not in _FOLLOW_STOP and word not in _PRODUCT_WORDS
+    ]
+
+
+def absent_terms(question: str, chunks: list) -> list[str]:
+    blob = "\n".join((chunk.text or "") for chunk in chunks).lower()
+    return [word for word in asked_terms(question) if word not in blob]
 
 
 def lexical_passages(question: str, chunks: list, *, limit: int = 2) -> list[tuple[str, str]]:
@@ -313,6 +350,31 @@ def ground_manual_answer(question: str, chunks: list, answer):
         answer.direct_answer = (
             f"{filename} is the {product or 'matching'} file in this index. It covers {covered}. "
             f"It does not include {missing}."
+        )
+        answer.no_answer = True
+        answer.confidence = "low"
+        answer.key_facts = []
+        answer.steps = []
+        answer.sources = _urls(chunks, filename)
+        return answer
+
+    missing = absent_terms(question, chunks)
+    if missing and named_product(question) is None:
+        answer.direct_answer = (
+            "I can't tell which product you mean, so I will not guess a repair, a warranty, or an order. "
+            "A specialist can open a ticket."
+        )
+        answer.no_answer = True
+        answer.confidence = "low"
+        answer.key_facts = []
+        answer.steps = []
+        answer.sources = []
+        return answer
+    if missing:
+        shown = ", ".join(missing[:4])
+        answer.direct_answer = (
+            f"{filename} does not contain {shown}. I will not guess it. "
+            "A specialist can open a ticket."
         )
         answer.no_answer = True
         answer.confidence = "low"
