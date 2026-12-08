@@ -14,9 +14,10 @@ import {
   FIRST_WORD_MARK_MS,
   LISTEN_RESTART_MS,
   VAD_ARM_MS,
-  VAD_HOT_FRAMES,
+  armPlaybackMeter,
+  freshPlaybackMeter,
   pickEnglishVoice,
-  playbackGate,
+  samplePlaybackMeter,
   shouldStopForSpeech,
   speechRecognitionCtor,
   splitSentences,
@@ -142,9 +143,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     analyser.fftSize = 1024
     source.connect(analyser)
     const bins = new Float32Array(analyser.fftSize)
-    let floor = 0.01
-    let hot = 0
-    let calm = 0
+    const meter = freshPlaybackMeter()
     const opened = performance.now()
     let raf = 0
     let stopped = false
@@ -164,22 +163,14 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
       for (let i = 0; i < bins.length; i++) sum += bins[i] * bins[i]
       const rms = Math.sqrt(sum / bins.length)
       if (performance.now() - opened < VAD_ARM_MS) {
-        floor = Math.max(floor, rms)
+        armPlaybackMeter(meter, rms)
         raf = window.requestAnimationFrame(tick)
         return
       }
-      const gate = playbackGate(floor)
-      if (rms > gate) {
-        hot += 1
-        calm = 0
-        if (hot >= VAD_HOT_FRAMES) {
-          shutdown()
-          if (token === armed) interrupt()
-          return
-        }
-      } else {
-        calm += 1
-        if (calm > 3) hot = 0
+      if (samplePlaybackMeter(meter, rms)) {
+        shutdown()
+        if (token === armed) interrupt()
+        return
       }
       raf = window.requestAnimationFrame(tick)
     }

@@ -21,6 +21,33 @@ export function playbackGate(floor: number): number {
   return Math.max(0.055, baseline + 0.045, baseline * 1.45)
 }
 
+export type PlaybackMeter = {
+  floor: number
+  hot: number
+  calm: number
+}
+
+export function freshPlaybackMeter(): PlaybackMeter {
+  return { floor: 0.01, hot: 0, calm: 0 }
+}
+
+/** The arm window only measures speaker leak. It does not stop playback. */
+export function armPlaybackMeter(meter: PlaybackMeter, rms: number): void {
+  if (Number.isFinite(rms)) meter.floor = Math.max(meter.floor, rms)
+}
+
+/** True only after enough frames in a row sit clearly above the measured floor. */
+export function samplePlaybackMeter(meter: PlaybackMeter, rms: number): boolean {
+  if (rms > playbackGate(meter.floor)) {
+    meter.hot += 1
+    meter.calm = 0
+    return meter.hot >= VAD_HOT_FRAMES
+  }
+  meter.calm += 1
+  if (meter.calm > 3) meter.hot = 0
+  return false
+}
+
 export function isClearSpeech(transcript: string): boolean {
   const words = transcript
     .trim()
