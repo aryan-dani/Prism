@@ -199,12 +199,24 @@ def _answer(question: str, chunks: list, model: str, on_token=None, on_replace=N
     from prism.core.answer_polish import polish_answer
     from prism.core.ollama_client import get_ollama_client, keep_alive_value
 
-    from expo.manuals import DirectAnswerTap, _DENIAL, ground_manual_answer, slice_text
+    from expo.manuals import DirectAnswerTap, _DENIAL, ground_manual_answer, prepared_refusal, slice_text
 
     if not chunks:
         from prism.core.answer import no_context_answer
 
         return no_context_answer(question, "customer_support")
+
+    earlier_text = [
+        str(turn.get("text") or "")
+        for turn in (history or [])
+        if turn.get("role") == "user" and str(turn.get("text") or "").strip()
+    ]
+    ready = prepared_refusal(question, chunks, earlier_text)
+    if ready is not None:
+        if on_token and ready.direct_answer:
+            for piece in slice_text(ready.direct_answer):
+                on_token(piece)
+        return ready
 
     user_prompt = _build_user_prompt(
         question,
@@ -295,7 +307,7 @@ def _answer(question: str, chunks: list, model: str, on_token=None, on_replace=N
                 if (c.metadata.get("source_url") or "").strip()
             }
             polished = polish_answer(answer, user_query=question, allowed_source_urls=allowed or None)
-            grounded = ground_manual_answer(question, chunks, polished)
+            grounded = ground_manual_answer(question, chunks, polished, earlier_text)
             final = _refuse_cross_product(question, grounded, chunks)
             visible = final.direct_answer or ""
             if on_token and streamed != visible:

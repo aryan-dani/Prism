@@ -37,7 +37,7 @@ _WORD = re.compile(r"[a-z0-9]+")
 LOCK = threading.RLock()
 IN_FLIGHT: set[str] = set()
 # Bump when a cached reply would hide a retrieval or grounding fix.
-ANSWER_REVISION = 4
+ANSWER_REVISION = 5
 
 
 class DeskError(Exception):

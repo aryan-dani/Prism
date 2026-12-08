@@ -55,6 +55,26 @@ class StreamTokenTest(unittest.TestCase):
         self.assertIn("spray wand", answer.direct_answer.lower())
         self.assertFalse(answer.no_answer)
 
+    def test_absent_fact_streams_only_the_refusal(self) -> None:
+        question = "Which Numi page lists the August 2032 showroom seal code?"
+        chunk = _Chunk(
+            "Power Save. Conserves energy by reducing the heated seat temperature.",
+            "Numi User-manual.pdf",
+            "expo://corpus/Numi User-manual.pdf",
+        )
+
+        def chat(**_kwargs):
+            raise AssertionError("the model must not draft a missing fact")
+
+        tokens: list[str] = []
+        with patch("prism.core.ollama_client.get_ollama_client", return_value=type("Client", (), {"chat": staticmethod(chat)})()):
+            answer = _answer(question, [chunk], "qwen3.5:9b-q4_K_M", on_token=tokens.append)
+        shown = "".join(tokens).lower()
+        self.assertGreater(len(tokens), 1)
+        self.assertIn("does not say that", shown)
+        self.assertNotIn("power save", shown)
+        self.assertTrue(answer.no_answer)
+
 
 if __name__ == "__main__":
     unittest.main()

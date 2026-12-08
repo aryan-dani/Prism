@@ -6,7 +6,8 @@ import unittest
 
 from pathlib import Path
 
-from expo.manuals import DirectAnswerTap, ground_manual_answer, product_for
+from expo.manuals import DirectAnswerTap, ground_manual_answer, prepared_refusal, product_for
+from expo.support import _source_list
 from expo.workflow import _refuse_cross_product, retrieve_manuals
 
 
@@ -83,6 +84,22 @@ class ManualGroundingTest(unittest.TestCase):
         self.assertTrue(refused.no_answer)
         self.assertNotIn("CR2032", refused.direct_answer)
 
+    def test_continued_warranty_stays_on_the_product_already_named(self) -> None:
+        question = "What is the commercial warranty length in months for use in Dubai?"
+        earlier = ["It is the Blade seat and the spray is weak."]
+        chunks = retrieve_manuals(question, earlier=earlier)
+        answer = ground_manual_answer(
+            question,
+            chunks,
+            _Answer("The commercial warranty is 24 months.", no_answer=False),
+            earlier,
+        )
+        self.assertTrue(answer.no_answer)
+        self.assertIn("blade", answer.direct_answer.lower())
+        self.assertIn("does not say that", answer.direct_answer.lower())
+        self.assertNotIn("which product", answer.direct_answer.lower())
+        self.assertNotIn("24 months", answer.direct_answer)
+
     def test_vague_complaint_asks_which_product(self) -> None:
         question = "It is not working and I am frustrated."
         chunks = retrieve_manuals(question)
@@ -91,6 +108,7 @@ class ManualGroundingTest(unittest.TestCase):
         self.assertIn("which product", answer.direct_answer.lower())
         self.assertNotIn("10 years", answer.direct_answer)
         self.assertNotIn("filter", answer.direct_answer.lower())
+        self.assertEqual(_source_list(chunks, prepared_refusal(question, chunks)), [])
 
     def test_missing_seal_code_is_not_replaced_with_power_save(self) -> None:
         question = "Which Numi page lists the June 2030 showroom heater seal code?"
@@ -103,7 +121,7 @@ class ManualGroundingTest(unittest.TestCase):
         self.assertTrue(answer.no_answer)
         self.assertNotIn("4491", answer.direct_answer)
         self.assertNotIn("Power Save", answer.direct_answer)
-        self.assertIn("does not contain", answer.direct_answer.lower())
+        self.assertIn("does not say that", answer.direct_answer.lower())
         self.assertTrue(answer.sources)
 
     def test_retract_follow_up_stays_on_the_blade_manual(self) -> None:
@@ -123,6 +141,12 @@ class ManualGroundingTest(unittest.TestCase):
     def test_follow_up_keeps_the_product_until_the_question_names_another(self) -> None:
         self.assertEqual(product_for("How do I put the wand back?", ["How do I clean the Blade spray wand?"]), "blade")
         self.assertEqual(product_for("What does Power Save do on the Numi?", ["How do I clean the Blade spray wand?"]), "numi")
+
+    def test_a_how_to_that_is_not_installation_is_not_refused_up_front(self) -> None:
+        question = "How do I clear a blockage in the Numi toilet?"
+        chunks = retrieve_manuals(question)
+        self.assertTrue(chunks)
+        self.assertIsNone(prepared_refusal(question, chunks))
 
     def test_suggestions_are_manual_questions_not_the_refusals(self) -> None:
         text = Path(__file__).resolve().parents[1].joinpath("frontend/src/expo/suggestions.ts").read_text(encoding="utf-8")

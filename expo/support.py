@@ -49,6 +49,8 @@ def _source_list(chunks: list, answer) -> list[dict]:
         picked = [by_url[url] for url in chosen if url in by_url]
         if picked:
             return picked
+    if getattr(answer, "no_answer", False):
+        return []
     return list(by_url.values())
 
 

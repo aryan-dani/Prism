@@ -17,7 +17,7 @@ _DENIAL = re.compile(
 )
 
 _INSTALL = re.compile(
-    r"\bhow do i\b|\binstall\b|\bmount\b|\bseat the\b|\bseating\b",
+    r"\binstall\b|\bmount\b|\bseat the\b|\bseating\b",
     re.IGNORECASE,
 )
 
@@ -328,7 +328,61 @@ def lexical_passages(question: str, chunks: list, *, limit: int = 2) -> list[tup
     return found
 
 
-def ground_manual_answer(question: str, chunks: list, answer):
+def prepared_refusal(question: str, chunks: list, earlier: list[str] | None = None):
+    """Build the refusal retrieval can already prove, before any model call.
+
+    A draft repair, warranty, order, or install step must not stream and then
+    be replaced. When the chunks already show the fact is absent, this is the
+    whole answer.
+    """
+    from prism.core.answer import CanonicalAnswer
+
+    if not chunks:
+        return None
+    filename = str(chunks[0].metadata.get("filename") or "the manual")
+    direct = ""
+    sources: list[str] = []
+    if _INSTALL.search(question or "") and not any(
+        _INSTALL_IN_MANUAL.search(chunk.text or "") for chunk in chunks
+    ):
+        topics = _topics(chunks)
+        covered = ", ".join(topics) if topics else "the topics printed in that file"
+        product = product_for(question, earlier)
+        if product == "sensate":
+            missing = "steps for seating or installing the faucet"
+        else:
+            missing = "installation steps for that request"
+        direct = (
+            f"{filename} is the {product or 'matching'} file in this index. It covers {covered}. "
+            f"It does not include {missing}."
+        )
+        sources = _urls(chunks, filename)
+    else:
+        missing_terms = absent_terms(question, chunks)
+        if not missing_terms:
+            return None
+        if product_for(question, earlier) is None:
+            direct = (
+                "I can't tell which product you mean, so I will not guess a repair, a warranty, or an order. "
+                "A specialist can open a ticket."
+            )
+        else:
+            direct = (
+                f"{filename} does not say that. I will not guess a repair, a warranty, an order, or an install step. "
+                "A specialist can open a ticket."
+            )
+            sources = _urls(chunks, filename)
+    return CanonicalAnswer(
+        query=question,
+        domain="customer_support",
+        direct_answer=direct,
+        confidence="low",
+        no_answer=True,
+        sources=sources,
+    )
+
+
+def ground_manual_answer(question: str, chunks: list, answer, earlier: list[str] | None = None):
     """Keep a model answer that uses the chunk. Replace a refusal that denies it.
 
     Install questions with no install steps stay a refusal and name the file.
@@ -336,51 +390,14 @@ def ground_manual_answer(question: str, chunks: list, answer):
     """
     if not chunks:
         return answer
-    filename = str(chunks[0].metadata.get("filename") or "the manual")
-    if _INSTALL.search(question or "") and not any(
-        _INSTALL_IN_MANUAL.search(chunk.text or "") for chunk in chunks
-    ):
-        topics = _topics(chunks)
-        covered = ", ".join(topics) if topics else "the topics printed in that file"
-        product = named_product(question)
-        if product == "sensate":
-            missing = "steps for seating or installing the faucet"
-        else:
-            missing = "installation steps for that request"
-        answer.direct_answer = (
-            f"{filename} is the {product or 'matching'} file in this index. It covers {covered}. "
-            f"It does not include {missing}."
-        )
+    ready = prepared_refusal(question, chunks, earlier)
+    if ready is not None:
+        answer.direct_answer = ready.direct_answer
         answer.no_answer = True
         answer.confidence = "low"
         answer.key_facts = []
         answer.steps = []
-        answer.sources = _urls(chunks, filename)
-        return answer
-
-    missing = absent_terms(question, chunks)
-    if missing and named_product(question) is None:
-        answer.direct_answer = (
-            "I can't tell which product you mean, so I will not guess a repair, a warranty, or an order. "
-            "A specialist can open a ticket."
-        )
-        answer.no_answer = True
-        answer.confidence = "low"
-        answer.key_facts = []
-        answer.steps = []
-        answer.sources = []
-        return answer
-    if missing:
-        shown = ", ".join(missing[:4])
-        answer.direct_answer = (
-            f"{filename} does not contain {shown}. I will not guess it. "
-            "A specialist can open a ticket."
-        )
-        answer.no_answer = True
-        answer.confidence = "low"
-        answer.key_facts = []
-        answer.steps = []
-        answer.sources = _urls(chunks, filename)
+        answer.sources = list(ready.sources)
         return answer
 
     denial = bool(getattr(answer, "no_answer", False)) or bool(
@@ -399,7 +416,7 @@ def ground_manual_answer(question: str, chunks: list, answer):
         answer.sources = _urls(chunks, cited)
         return answer
     if not getattr(answer, "sources", None):
-        answer.sources = _urls(chunks, filename)
+        answer.sources = _urls(chunks, str(chunks[0].metadata.get("filename") or ""))
     return answer
 
 
