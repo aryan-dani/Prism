@@ -218,6 +218,74 @@ class TicketFlowTest(unittest.TestCase):
         self.assertNotIn("ollama", summary_source)
         self.assertNotIn("ollama", delivery_source)
 
+    def _ranks(self, floor: str) -> dict:
+        return {
+            "confidence_threshold": floor,
+            "confidence_rank": {"none": 0, "low": 1, "medium": 2, "high": 3},
+        }
+
+    def test_low_answer_is_served_when_floor_is_none(self) -> None:
+        decided = desk.apply_threshold(
+            {
+                "reply": "Check the aerator, then tell me the model number.",
+                "confidence": "low",
+                "no_answer": False,
+                "sources": [{"title": "Guide", "source_url": "expo://corpus/guide"}],
+                "used_manuals": True,
+            },
+            self._ranks("none"),
+        )
+        self.assertFalse(decided["offer_ticket"])
+        self.assertEqual(decided["reply"], "Check the aerator, then tell me the model number.")
+        self.assertEqual(decided["confidence"], "low")
+        self.assertTrue(decided["used_manuals"])
+
+    def test_no_answer_at_floor_none_is_not_rewritten_as_a_ticket(self) -> None:
+        decided = desk.apply_threshold(
+            {
+                "reply": "The manuals do not list this order.",
+                "confidence": "low",
+                "no_answer": True,
+                "sources": [],
+                "used_manuals": False,
+            },
+            self._ranks("none"),
+        )
+        self.assertFalse(decided["offer_ticket"])
+        self.assertNotIn("confidence floor", decided["reply"])
+        self.assertIn("order", decided["reply"])
+
+    def test_low_answer_is_refused_only_when_it_is_below_the_floor(self) -> None:
+        decided = desk.apply_threshold(
+            {
+                "reply": "Check the aerator.",
+                "confidence": "low",
+                "no_answer": False,
+                "sources": [],
+                "used_manuals": False,
+            },
+            self._ranks("medium"),
+        )
+        self.assertTrue(decided["offer_ticket"])
+        self.assertIn("medium confidence floor", decided["reply"])
+
+    def test_cached_ticket_above_the_floor_is_not_replayed(self) -> None:
+        config = self._ranks("none")
+        question = "where is the customer care number in the fan guide"
+        desk.store_cache(
+            question,
+            {
+                "reply": "This sits below the none confidence floor, so I will not state a repair fact.",
+                "confidence": "low",
+                "no_answer": True,
+                "offer_ticket": True,
+                "sources": [],
+                "used_manuals": False,
+            },
+            config,
+        )
+        self.assertIsNone(desk.lookup_cache(question, config))
+
 
 if __name__ == "__main__":
     unittest.main()

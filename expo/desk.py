@@ -76,16 +76,24 @@ def get_config() -> dict:
     }
 
 
-def apply_threshold(raw: dict, config: dict) -> dict:
-    """Drop any factual reply that does not clear the one configured floor."""
+def _below_floor(confidence: str, config: dict) -> bool:
     ranks = config["confidence_rank"]
+    rank = int(ranks.get(str(confidence or "none"), 0))
+    floor = int(ranks.get(str(config["confidence_threshold"]), 0))
+    return rank < floor
+
+
+def apply_threshold(raw: dict, config: dict) -> dict:
+    """Ticket only when the model's confidence is below the configured floor.
+
+    A low answer clears a floor of none. no_answer does not by itself hide
+    the reply, and a cached refusal from an older floor must not be replayed
+    as if this floor had rejected it.
+    """
     threshold = str(config["confidence_threshold"])
     confidence = str(raw.get("confidence") or "none")
-    rank = int(ranks.get(confidence, 0))
-    floor = int(ranks.get(threshold, 0))
     reply = str(raw.get("reply") or "").strip()
-    grounded = bool(reply) and not bool(raw.get("no_answer")) and rank >= floor
-    if not grounded:
+    if _below_floor(confidence, config):
         return {
             "reply": (
                 f"This sits below the {threshold} confidence floor, so I will not state a repair fact. "
@@ -101,7 +109,7 @@ def apply_threshold(raw: dict, config: dict) -> dict:
         "reply": reply,
         "sources": list(raw.get("sources") or []),
         "confidence": confidence,
-        "no_answer": False,
+        "no_answer": bool(raw.get("no_answer")),
         "offer_ticket": False,
         "used_manuals": bool(raw.get("used_manuals")),
     }
@@ -287,6 +295,10 @@ def lookup_cache(question: str, config: dict) -> dict | None:
         if found_key is None:
             return None
         entry = entries[found_key]
+        # A ticket stored while no_answer was treated as below the floor is not
+        # a decision about this floor. Ignore it so the answer can be served.
+        if entry.get("offer_ticket") and not _below_floor(str(entry.get("confidence") or "none"), config):
+            return None
         entry["hits"] = int(entry.get("hits") or 1) + 1
         _write_json(CACHE_PATH, cache)
         return {
