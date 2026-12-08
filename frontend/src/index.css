@@ -2549,14 +2549,18 @@ a:focus-visible {
   transform-origin: center bottom;
 }
 
+.desk-talk.is-live,
+.desk-talk.is-speaking {
+  border-color: var(--accent-hot);
+  background: rgba(196, 92, 38, 0.12);
+  opacity: 1;
+}
+
 .desk-talk.is-live span,
 .desk-talk.is-speaking span {
   animation: desk-bar 0.9s ease-in-out infinite;
-  opacity: 0.9;
-}
-
-.desk-talk.is-speaking {
-  opacity: 0.8;
+  background: var(--accent-hot);
+  opacity: 0.95;
 }
 
 .desk-talk span:nth-child(2) { animation-delay: 0.12s; }

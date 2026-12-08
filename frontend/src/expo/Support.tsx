@@ -10,22 +10,18 @@ import {
   type ExpoConfig,
   type ExpoTurn,
 } from '../api'
+import {
+  ENDPOINT_MS,
+  pickEnglishVoice,
+  speechRecognitionCtor,
+  splitSentences,
+  transcriptOf,
+  type SpeechRecognitionLike,
+} from './liveVoice'
 
 type Props = {
   warmNote?: string | null
   onHome: () => void
-}
-
-type SpeechRecognitionLike = {
-  continuous: boolean
-  interimResults: boolean
-  lang: string
-  onresult: ((ev: { results: ArrayLike<{ 0?: { transcript?: string } }> }) => void) | null
-  onerror: ((ev: { error?: string }) => void) | null
-  onend: (() => void) | null
-  start: () => void
-  stop: () => void
-  abort: () => void
 }
 
 const PROMPTS = [
@@ -34,23 +30,12 @@ const PROMPTS = [
   'The Numi seat is not heating.',
 ]
 
-const FULL_DUPLEX_GAP =
-  'Push-to-talk stays on this desk. Full duplex is missing: there is no realtime speech model on this stack, so the microphone cannot stay open while the reply is spoken, and there is no barge-in.'
-
 const STATUS_LABEL: Record<string, string> = {
   thinking: 'Thinking',
   open: 'Open',
   answered: 'Answered',
   offer: 'Ticket offered',
   ticket: 'Ticket open',
-}
-
-function speechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
-  const w = window as unknown as {
-    SpeechRecognition?: new () => SpeechRecognitionLike
-    webkitSpeechRecognition?: new () => SpeechRecognitionLike
-  }
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null
 }
 
 function formatWhen(iso: string): string {
@@ -86,9 +71,11 @@ export default function Support({ warmNote, onHome }: Props) {
   const [config, setConfig] = useState<ExpoConfig | null>(null)
   const [status, setStatus] = useState('The desk is clear.')
   const [thinking, setThinking] = useState<Record<string, boolean>>({})
+  const [live, setLive] = useState(false)
   const [listening, setListening] = useState(false)
   const [speaking, setSpeaking] = useState(false)
   const [heard, setHeard] = useState('')
+  const [firstWordMs, setFirstWordMs] = useState<number | null>(null)
   const [raising, setRaising] = useState<string | null>(null)
   const [canListen, setCanListen] = useState(false)
   const [canSpeak, setCanSpeak] = useState(false)
@@ -98,14 +85,23 @@ export default function Support({ warmNote, onHome }: Props) {
   const bodies = useRef<Record<string, ExpoCase>>({})
   const acceptRef = useRef<(conv: ExpoCase) => void>(() => {})
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
-  const talkGen = useRef(0)
-  const talkShouldSend = useRef(false)
+  const listenEpoch = useRef(0)
+  const speakToken = useRef(0)
+  const liveRef = useRef(false)
+  const speakingRef = useRef(false)
+  const thinkingRef = useRef<Record<string, boolean>>({})
   const talkTranscript = useRef('')
+  const endpointTimer = useRef<number | null>(null)
+  const queuedRef = useRef<{ message: string; startedAt: number } | null>(null)
+  const vadStop = useRef<(() => void) | null>(null)
   const sheetRef = useRef<HTMLDivElement>(null)
+  const beginListenRef = useRef<() => void>(() => {})
+  const sendRef = useRef<(text: string, options?: { speak?: boolean; startedAt?: number }) => void>(() => {})
 
   useEffect(() => {
     setCanListen(speechRecognitionCtor() !== null)
     setCanSpeak(typeof window.speechSynthesis !== 'undefined')
+    window.speechSynthesis?.getVoices()
   }, [])
 
   function remember(conv: ExpoCase) {
@@ -123,6 +119,38 @@ export default function Support({ warmNote, onHome }: Props) {
     const seen = revisions.current[conv.id] ?? 0
     if ((conv.revision ?? 0) < seen) return
     remember(conv)
+  }
+
+  function stopVad() {
+    vadStop.current?.()
+    vadStop.current = null
+  }
+
+  function clearEndpoint() {
+    if (endpointTimer.current !== null) {
+      window.clearTimeout(endpointTimer.current)
+      endpointTimer.current = null
+    }
+  }
+
+  function pauseListen() {
+    listenEpoch.current += 1
+    clearEndpoint()
+    try {
+      recognitionRef.current?.abort()
+    } catch {
+      /* ignore */
+    }
+    recognitionRef.current = null
+    setListening(false)
+  }
+
+  function stopSpeakingNow() {
+    speakToken.current += 1
+    window.speechSynthesis?.cancel()
+    speakingRef.current = false
+    setSpeaking(false)
+    stopVad()
   }
 
   useEffect(() => {
@@ -146,12 +174,16 @@ export default function Support({ warmNote, onHome }: Props) {
     })()
     return () => {
       cancel = true
-      talkShouldSend.current = false
+      liveRef.current = false
+      listenEpoch.current += 1
+      speakToken.current += 1
+      clearEndpoint()
       try {
         recognitionRef.current?.abort()
       } catch {
         /* ignore */
       }
+      vadStop.current?.()
       window.speechSynthesis?.cancel()
     }
   }, [])
@@ -177,22 +209,327 @@ export default function Support({ warmNote, onHome }: Props) {
     node.scrollTop = node.scrollHeight
   }, [turns, activePending, activeId])
 
-  function stopSpeaking() {
-    window.speechSynthesis?.cancel()
+  function finishSpeaking(token: number) {
+    if (speakToken.current !== token) return
+    speakingRef.current = false
     setSpeaking(false)
+    stopVad()
+    if (liveRef.current) beginListenRef.current()
   }
 
-  function speakReply(text: string) {
+  function speakReply(text: string, startedAt: number, token: number) {
+    if (token !== speakToken.current) return
     if (!window.speechSynthesis) return
-    const spoken = text.replace(/\s+/g, ' ').trim()
-    if (!spoken) return
-    stopSpeaking()
-    const utter = new SpeechSynthesisUtterance(spoken)
-    utter.rate = 1
-    utter.onend = () => setSpeaking(false)
-    utter.onerror = () => setSpeaking(false)
+    const parts = splitSentences(text)
+    if (parts.length === 0) return
+    pauseListen()
+    speakingRef.current = true
     setSpeaking(true)
-    window.speechSynthesis.speak(utter)
+    window.speechSynthesis.cancel()
+    const voice = pickEnglishVoice()
+    let marked = false
+    const mark = (at: number) => {
+      if (marked || token !== speakToken.current) return
+      marked = true
+      const ms = Math.max(0, Math.round(at - startedAt))
+      setFirstWordMs(ms)
+      setStatus(`First spoken word in ${ms} ms`)
+    }
+    const utters = parts.map((sentence, index) => {
+      const utter = new SpeechSynthesisUtterance(sentence)
+      utter.lang = 'en-IN'
+      utter.rate = 1
+      if (voice) utter.voice = voice
+      if (index === 0) {
+        utter.onstart = () => {
+          const at = performance.now()
+          window.setTimeout(() => mark(at), 200)
+          void startVad(token)
+        }
+        utter.onboundary = (ev) => {
+          if (ev.name === 'word') mark(performance.now())
+        }
+      }
+      if (index === parts.length - 1) {
+        utter.onend = () => finishSpeaking(token)
+        utter.onerror = () => finishSpeaking(token)
+      }
+      return utter
+    })
+    window.setTimeout(() => {
+      if (token !== speakToken.current) return
+      window.speechSynthesis.resume()
+      for (const utter of utters) window.speechSynthesis.speak(utter)
+    }, 0)
+  }
+
+  async function startVad(token: number) {
+    stopVad()
+    if (!navigator.mediaDevices?.getUserMedia) return
+    let stream: MediaStream
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      })
+    } catch {
+      return
+    }
+    if (!speakingRef.current || speakToken.current !== token) {
+      stream.getTracks().forEach((track) => track.stop())
+      return
+    }
+    const ctx = new AudioContext()
+    if (ctx.state === 'suspended') {
+      try {
+        await ctx.resume()
+      } catch {
+        /* ignore */
+      }
+    }
+    const source = ctx.createMediaStreamSource(stream)
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 1024
+    source.connect(analyser)
+    const bins = new Float32Array(analyser.fftSize)
+    let floor = 0.01
+    let hot = 0
+    let calm = 0
+    const opened = performance.now()
+    let raf = 0
+    let stopped = false
+    const shutdown = () => {
+      if (stopped) return
+      stopped = true
+      window.cancelAnimationFrame(raf)
+      stream.getTracks().forEach((track) => track.stop())
+      void ctx.close()
+      if (vadStop.current === shutdown) vadStop.current = null
+    }
+    vadStop.current = shutdown
+    const tick = () => {
+      if (stopped) return
+      analyser.getFloatTimeDomainData(bins)
+      let sum = 0
+      for (let i = 0; i < bins.length; i++) sum += bins[i] * bins[i]
+      const rms = Math.sqrt(sum / bins.length)
+      if (performance.now() - opened < 220) {
+        floor = Math.max(floor, rms)
+        raf = window.requestAnimationFrame(tick)
+        return
+      }
+      const gate = Math.max(0.05, floor * 3)
+      if (rms > gate) {
+        hot += 1
+        calm = 0
+        if (hot >= 6) {
+          shutdown()
+          if (speakToken.current === token) interruptReply()
+          return
+        }
+      } else {
+        calm += 1
+        if (calm > 2) hot = 0
+      }
+      raf = window.requestAnimationFrame(tick)
+    }
+    raf = window.requestAnimationFrame(tick)
+  }
+
+  function interruptReply() {
+    stopSpeakingNow()
+    setStatus('Interrupted. Listening…')
+    if (liveRef.current) beginListenRef.current()
+  }
+
+  function beginListen() {
+    if (!liveRef.current || speakingRef.current) return
+    const Ctor = speechRecognitionCtor()
+    if (!Ctor) return
+    pauseListen()
+    const epoch = listenEpoch.current
+    talkTranscript.current = ''
+    let voicedAt = performance.now()
+    const rec = new Ctor()
+    recognitionRef.current = rec
+    rec.continuous = true
+    rec.interimResults = true
+    rec.lang = 'en-IN'
+    const schedule = () => {
+      clearEndpoint()
+      endpointTimer.current = window.setTimeout(() => {
+        if (listenEpoch.current !== epoch) return
+        const text = talkTranscript.current.trim()
+        if (text.length < 2) return
+        talkTranscript.current = ''
+        setHeard('')
+        sendRef.current(text, { speak: true, startedAt: voicedAt })
+      }, ENDPOINT_MS)
+    }
+    rec.onresult = (ev) => {
+      if (listenEpoch.current !== epoch) return
+      const text = transcriptOf(ev.results)
+      talkTranscript.current = text
+      voicedAt = performance.now()
+      setHeard(text)
+      if (text.length >= 2) schedule()
+    }
+    rec.onerror = (ev) => {
+      if (listenEpoch.current !== epoch) return
+      if (ev.error === 'not-allowed') {
+        liveRef.current = false
+        setLive(false)
+        setListening(false)
+        setStatus('Microphone permission denied')
+        return
+      }
+      if (ev.error && ev.error !== 'aborted' && ev.error !== 'no-speech') {
+        setStatus(`Voice input stopped: ${ev.error}`)
+      }
+    }
+    rec.onend = () => {
+      if (listenEpoch.current !== epoch) return
+      setListening(false)
+      if (!liveRef.current || speakingRef.current) return
+      const pending = talkTranscript.current.trim()
+      if (pending.length >= 2) {
+        clearEndpoint()
+        talkTranscript.current = ''
+        setHeard('')
+        sendRef.current(pending, { speak: true, startedAt: voicedAt })
+        return
+      }
+      window.setTimeout(() => {
+        if (listenEpoch.current !== epoch) return
+        if (liveRef.current && !speakingRef.current) beginListenRef.current()
+      }, 180)
+    }
+    try {
+      rec.start()
+      setListening(true)
+      setStatus('Listening… pause to send')
+    } catch {
+      setListening(false)
+      setStatus('Could not start the microphone')
+    }
+  }
+
+  beginListenRef.current = beginListen
+
+  function markThinking(id: string, value: boolean) {
+    setThinking((prev) => {
+      const next = { ...prev, [id]: value }
+      thinkingRef.current = next
+      return next
+    })
+  }
+
+  async function send(text: string, options?: { speak?: boolean; startedAt?: number }) {
+    const message = text.trim()
+    if (!message) return
+    clearEndpoint()
+    const startedAt = options?.startedAt ?? performance.now()
+    let caseId = activeIdRef.current
+    if (caseId && thinkingRef.current[caseId]) {
+      if (options?.speak) {
+        queuedRef.current = { message, startedAt }
+        stopSpeakingNow()
+      }
+      return
+    }
+    const token = ++speakToken.current
+    window.speechSynthesis?.cancel()
+    speakingRef.current = false
+    setSpeaking(false)
+    stopVad()
+    pauseListen()
+    setDraft('')
+    setHeard('')
+    setStatus('Thinking…')
+    if (!caseId) {
+      try {
+        const created = await createExpoCase()
+        acceptRef.current(created)
+        caseId = created.id
+        if (activeIdRef.current === null) {
+          activeIdRef.current = created.id
+          setActiveId(created.id)
+          setTurns([])
+        }
+      } catch (err) {
+        setDraft(message)
+        setStatus(err instanceof Error ? err.message : 'Could not open a case')
+        if (liveRef.current) beginListenRef.current()
+        return
+      }
+    }
+    const sentId = caseId
+    markThinking(sentId, true)
+    if (activeIdRef.current === sentId) {
+      setTurns((prev) => [
+        ...prev,
+        {
+          id: `local-${crypto.randomUUID()}`,
+          role: 'user',
+          text: message,
+          at: new Date().toISOString(),
+        },
+      ])
+    }
+    try {
+      const result = await askExpoCase(sentId, message)
+      acceptRef.current(result.conversation)
+      if (speakToken.current === token) {
+        if (result.turn.cached) setStatus('Answered from the frequent-question cache')
+        else if (result.turn.offer_ticket) setStatus('Below the confidence floor. No repair fact was stated.')
+        else setStatus('Answered from the manuals')
+      }
+      if (options?.speak && activeIdRef.current === sentId && speakToken.current === token) {
+        speakReply(result.turn.text, startedAt, token)
+      }
+    } catch (err) {
+      if (speakToken.current === token) {
+        setStatus(err instanceof Error ? err.message : 'The desk could not finish')
+      }
+    } finally {
+      markThinking(sentId, false)
+      const queued = queuedRef.current
+      queuedRef.current = null
+      if (queued && liveRef.current) {
+        void sendRef.current(queued.message, { speak: true, startedAt: queued.startedAt })
+      } else if (liveRef.current && !speakingRef.current && speakToken.current === token) {
+        beginListenRef.current()
+      }
+    }
+  }
+
+  sendRef.current = (text, options) => {
+    void send(text, options)
+  }
+
+  function startLive() {
+    if (!speechRecognitionCtor()) {
+      setStatus('This browser has no speech recognizer. Type the question instead.')
+      return
+    }
+    const unlock = new SpeechSynthesisUtterance(' ')
+    unlock.volume = 0
+    window.speechSynthesis?.resume()
+    window.speechSynthesis?.speak(unlock)
+    window.speechSynthesis?.getVoices()
+    liveRef.current = true
+    setLive(true)
+    beginListen()
+  }
+
+  function stopLive() {
+    liveRef.current = false
+    setLive(false)
+    queuedRef.current = null
+    stopSpeakingNow()
+    pauseListen()
+    talkTranscript.current = ''
+    setHeard('')
+    setStatus('Live voice is off.')
   }
 
   async function openCase(id: string) {
@@ -223,134 +560,6 @@ export default function Support({ warmNote, onHome }: Props) {
     }
   }
 
-  async function send(text: string, options?: { speak?: boolean }) {
-    const message = text.trim()
-    if (!message) return
-    talkShouldSend.current = false
-    try {
-      recognitionRef.current?.abort()
-    } catch {
-      /* ignore */
-    }
-    setListening(false)
-    let caseId = activeIdRef.current
-    if (caseId && thinking[caseId]) return
-    setDraft('')
-    setHeard('')
-    setStatus('Thinking…')
-    if (!caseId) {
-      try {
-        const created = await createExpoCase()
-        acceptRef.current(created)
-        caseId = created.id
-        if (activeIdRef.current === null) {
-          activeIdRef.current = created.id
-          setActiveId(created.id)
-          setTurns([])
-        }
-      } catch (err) {
-        setDraft(message)
-        setStatus(err instanceof Error ? err.message : 'Could not open a case')
-        return
-      }
-    }
-    const sentId = caseId
-    setThinking((prev) => ({ ...prev, [sentId]: true }))
-    if (activeIdRef.current === sentId) {
-      setTurns((prev) => [
-        ...prev,
-        {
-          id: `local-${crypto.randomUUID()}`,
-          role: 'user',
-          text: message,
-          at: new Date().toISOString(),
-        },
-      ])
-    }
-    try {
-      const result = await askExpoCase(sentId, message)
-      acceptRef.current(result.conversation)
-      if (result.turn.cached) setStatus('Answered from the frequent-question cache')
-      else if (result.turn.offer_ticket) setStatus('Below the confidence floor. No repair fact was stated.')
-      else setStatus('Answered from the manuals')
-      if (options?.speak && activeIdRef.current === sentId) speakReply(result.turn.text)
-    } catch (err) {
-      setStatus(err instanceof Error ? err.message : 'The desk could not finish')
-    } finally {
-      setThinking((prev) => ({ ...prev, [sentId]: false }))
-    }
-  }
-
-  function startTalk() {
-    const Ctor = speechRecognitionCtor()
-    if (!Ctor) {
-      setStatus('This browser has no speech recognizer. Type the question instead.')
-      return
-    }
-    if (activeId && thinking[activeId]) return
-    stopSpeaking()
-    const gen = ++talkGen.current
-    talkShouldSend.current = false
-    try {
-      recognitionRef.current?.abort()
-    } catch {
-      /* ignore */
-    }
-    const unlock = new SpeechSynthesisUtterance(' ')
-    unlock.volume = 0
-    window.speechSynthesis?.resume()
-    window.speechSynthesis?.speak(unlock)
-    talkTranscript.current = ''
-    talkShouldSend.current = true
-    const rec = new Ctor()
-    recognitionRef.current = rec
-    rec.continuous = false
-    rec.interimResults = true
-    rec.lang = 'en-IN'
-    rec.onresult = (ev) => {
-      let text = ''
-      for (let i = 0; i < ev.results.length; i++) {
-        text += `${ev.results[i][0]?.transcript ?? ''} `
-      }
-      talkTranscript.current = text.replace(/\s+/g, ' ').trim()
-      setHeard(talkTranscript.current)
-    }
-    rec.onerror = (ev) => {
-      setListening(false)
-      talkShouldSend.current = false
-      if (ev.error === 'not-allowed') setStatus('Microphone permission denied')
-      else if (ev.error !== 'aborted' && ev.error !== 'no-speech') {
-        setStatus(`Voice input stopped: ${ev.error ?? 'unknown'}`)
-      }
-    }
-    rec.onend = () => {
-      if (talkGen.current !== gen) return
-      setListening(false)
-      const transcript = talkTranscript.current
-      const shouldSend = talkShouldSend.current
-      talkShouldSend.current = false
-      talkTranscript.current = ''
-      if (shouldSend && transcript) void send(transcript, { speak: true })
-    }
-    try {
-      rec.start()
-      setListening(true)
-      setStatus('Listening… release to send')
-    } catch {
-      setListening(false)
-      setStatus('Could not start the microphone')
-    }
-  }
-
-  function stopTalk() {
-    talkShouldSend.current = true
-    try {
-      recognitionRef.current?.stop()
-    } catch {
-      setListening(false)
-    }
-  }
-
   async function raise(turnId: string) {
     if (!activeId || raising) return
     const caseId = activeId
@@ -367,8 +576,9 @@ export default function Support({ warmNote, onHome }: Props) {
   }
 
   const active = cases.find((item) => item.id === activeId) ?? null
-  const phase = listening ? 'Listening…' : speaking ? 'Speaking…' : activePending ? 'Thinking…' : ''
+  const phase = listening ? 'Listening… pause to send' : speaking ? 'Speaking… talk to interrupt' : activePending ? 'Thinking…' : ''
   const placeholder = phase || 'Describe the fixture and what it is doing'
+  const composer = listening ? heard || draft : draft
 
   return (
     <div className="desk">
@@ -416,13 +626,19 @@ export default function Support({ warmNote, onHome }: Props) {
         </div>
         <div className="desk-floor">
           <p className="section-label">Voice</p>
-          <p className="desk-note">{FULL_DUPLEX_GAP}</p>
+          <p className="desk-note">
+            Live voice uses this browser's microphone and speakers, so it stays off the showfloor card. Speak,
+            then pause. The desk answers from the first sentence. Speak over it to interrupt.
+          </p>
+          {firstWordMs !== null && (
+            <p className="desk-note" data-first-word-ms={firstWordMs}>
+              First spoken word in {firstWordMs} ms.
+            </p>
+          )}
           {!canListen && (
-            <p className="desk-note">This browser has no speech recognizer, so Talk cannot hear you. Typed questions still work.</p>
+            <p className="desk-note">This browser has no speech recognizer. Typed questions still work.</p>
           )}
-          {!canSpeak && (
-            <p className="desk-note">This browser will not speak replies. The text still appears on the case.</p>
-          )}
+          {!canSpeak && <p className="desk-note">This browser will not speak replies. The text still appears on the case.</p>}
         </div>
       </aside>
 
@@ -504,11 +720,9 @@ export default function Support({ warmNote, onHome }: Props) {
 
         <form
           className="desk-reply"
-          method="post"
-          action="#"
           onSubmit={(event) => {
             event.preventDefault()
-            void send(draft)
+            void send(composer, { speak: live })
           }}
         >
           <label className="sr-only" htmlFor="desk-question">
@@ -516,7 +730,7 @@ export default function Support({ warmNote, onHome }: Props) {
           </label>
           <textarea
             id="desk-question"
-            value={listening ? heard || draft : draft}
+            value={composer}
             rows={3}
             placeholder={placeholder}
             disabled={activePending}
@@ -526,7 +740,7 @@ export default function Support({ warmNote, onHome }: Props) {
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault()
-                void send(draft)
+                void send(composer, { speak: live })
               }
             }}
           />
@@ -536,31 +750,13 @@ export default function Support({ warmNote, onHome }: Props) {
               <button
                 type="button"
                 className={`desk-talk${listening ? ' is-live' : ''}${speaking ? ' is-speaking' : ''}`}
-                aria-pressed={listening || speaking}
-                aria-label={listening ? 'Release to send' : speaking ? 'Stop speaking' : 'Hold to talk'}
-                disabled={!canListen || activePending}
-                onPointerDown={(event) => {
-                  event.preventDefault()
-                  if (speaking) stopSpeaking()
-                  event.currentTarget.setPointerCapture(event.pointerId)
-                  startTalk()
-                }}
-                onPointerUp={(event) => {
-                  event.preventDefault()
-                  stopTalk()
-                }}
-                onPointerCancel={() => stopTalk()}
-                onKeyDown={(event) => {
-                  if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
-                    event.preventDefault()
-                    startTalk()
-                  }
-                }}
-                onKeyUp={(event) => {
-                  if (event.key === ' ' || event.key === 'Enter') {
-                    event.preventDefault()
-                    stopTalk()
-                  }
+                aria-pressed={live || speaking}
+                aria-label={speaking ? 'Interrupt the reply' : live ? 'Stop live voice' : 'Start live voice'}
+                disabled={!canListen}
+                onClick={() => {
+                  if (speaking) interruptReply()
+                  else if (live) stopLive()
+                  else startLive()
                 }}
               >
                 <span />
@@ -568,7 +764,7 @@ export default function Support({ warmNote, onHome }: Props) {
                 <span />
                 <span />
               </button>
-              <button type="submit" className="btn btn-primary" disabled={activePending || listening || !draft.trim()}>
+              <button type="submit" className="btn btn-primary" disabled={activePending || !composer.trim()}>
                 Send
               </button>
             </div>
