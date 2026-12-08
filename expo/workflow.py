@@ -200,6 +200,7 @@ def _answer(question: str, chunks: list, model: str, on_token=None, on_replace=N
     from prism.core.ollama_client import get_ollama_client, keep_alive_value
 
     from expo.manuals import DirectAnswerTap, _DENIAL, ground_manual_answer, prepared_refusal, slice_text
+    from expo.support import hide_internal_paths
 
     if not chunks:
         from prism.core.answer import no_context_answer
@@ -308,7 +309,7 @@ def _answer(question: str, chunks: list, model: str, on_token=None, on_replace=N
             }
             polished = polish_answer(answer, user_query=question, allowed_source_urls=allowed or None)
             grounded = ground_manual_answer(question, chunks, polished, earlier_text)
-            final = _refuse_cross_product(question, grounded, chunks)
+            final = hide_internal_paths(_refuse_cross_product(question, grounded, chunks), chunks)
             visible = final.direct_answer or ""
             if on_token and streamed != visible:
                 if streamed and not visible.startswith(streamed):

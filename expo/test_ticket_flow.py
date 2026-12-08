@@ -378,6 +378,88 @@ class TicketFlowTest(unittest.TestCase):
         self.assertTrue(excel["binary"])
         self.assertGreater(len(excel["content"]), 20)
 
+    def _assert_no_internal_path(self, text: str, title: str) -> None:
+        lowered = text.lower()
+        self.assertNotIn("expo://", lowered)
+        self.assertNotIn("corpus/", lowered)
+        self.assertNotIn("corpus\\", lowered)
+        self.assertIn(title, text)
+
+    def test_answer_text_and_formats_hide_corpus_paths(self) -> None:
+        import base64
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+        from prism.core.answer import CanonicalAnswer
+
+        from expo.support import _present, hide_internal_paths
+
+        title = "SFCQuickStartGuide.pdf"
+        path = f"expo://corpus/{title}"
+        raw = CanonicalAnswer.model_validate(
+            {
+                "query": "On the smart bathroom fan, which coin battery does the remote take?",
+                "domain": "customer_support",
+                "direct_answer": f"The remote uses a CR2032 cell. See {path}.",
+                "key_facts": [
+                    {"label": "Battery Type", "value": "CR2032 3V lithium"},
+                    {"label": "Source URL", "value": path, "source_id": path},
+                    {"label": "Where", "value": f"Listed in corpus/{title}"},
+                ],
+                "steps": [f"Read corpus/{title} before replacing the cell."],
+                "caveats": [f"Do not mix batteries. Source file {path}."],
+                "sources": [path],
+                "confidence": "high",
+                "no_answer": False,
+            }
+        )
+        shown = _present(hide_internal_paths(CanonicalAnswer.model_validate(raw.model_dump())))
+        self._assert_no_internal_path(shown, title)
+        self.assertIn("Manual", shown)
+        titled = _present(
+            CanonicalAnswer.model_validate(
+                {
+                    "query": "Which coin battery does the fan remote take?",
+                    "domain": "customer_support",
+                    "direct_answer": "The remote uses a CR2032 cell.",
+                    "sources": [title],
+                    "confidence": "high",
+                    "no_answer": False,
+                }
+            )
+        )
+        self._assert_no_internal_path(titled, title)
+
+        created = create_conversation()
+        with desk.LOCK:
+            state = desk._load_state()
+            state["conversations"][created["id"]]["turns"] = [
+                {
+                    "id": "s1",
+                    "role": "support",
+                    "text": raw.direct_answer,
+                    "canonical": raw.model_dump(),
+                }
+            ]
+            desk._store_state(state)
+        for fmt in ("prose", "json", "xml", "email"):
+            self._assert_no_internal_path(
+                desk.render_turn_format(created["id"], "s1", fmt)["content"],
+                title,
+            )
+        excel = desk.render_turn_format(created["id"], "s1", "excel")
+        blob = base64.b64decode(excel["content"])
+        self.assertNotIn(b"expo://", blob.lower())
+        self.assertNotIn(b"corpus/", blob.lower())
+        book = load_workbook(BytesIO(blob))
+        cells = "\n".join(
+            str(value)
+            for row in book.active.iter_rows(values_only=True)
+            for value in row
+            if value is not None
+        )
+        self._assert_no_internal_path(cells, title)
+
 
 if __name__ == "__main__":
     unittest.main()

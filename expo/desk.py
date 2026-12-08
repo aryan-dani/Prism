@@ -37,7 +37,7 @@ _WORD = re.compile(r"[a-z0-9]+")
 LOCK = threading.RLock()
 IN_FLIGHT: set[str] = set()
 # Bump when a cached reply would hide a retrieval or grounding fix.
-ANSWER_REVISION = 6
+ANSWER_REVISION = 7
 
 
 class DeskError(Exception):
@@ -705,7 +705,9 @@ def render_turn_format(conversation_id: str, turn_id: str, fmt: str) -> dict:
     raw = turn.get("canonical")
     if not isinstance(raw, dict):
         raise DeskError(400, "This reply has no canonical answer")
-    answer = CanonicalAnswer.model_validate(raw)
+    from expo.support import hide_internal_paths
+
+    answer = hide_internal_paths(CanonicalAnswer.model_validate(raw))
     if name == "excel":
         data = render_excel(answer) if can_render(answer) else _excel_fallback(answer)
         return {
