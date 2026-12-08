@@ -264,14 +264,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
       streamingRef.current[sentId] = null
       acceptRef.current(result.conversation)
       if (speech?.isArmed(armed) ?? true) {
-        if (result.turn.cached) setStatus('Answered from the frequent-question cache')
-        else if (result.turn.offer_ticket) {
-          setStatus(
-            (result.turn.text || '').includes('confidence floor')
-              ? 'Below the confidence floor. No repair fact was stated.'
-              : 'The manuals do not cover that. You can raise a ticket.',
-          )
-        }
+        if (result.turn.offer_ticket) setStatus('The manuals do not cover that. You can raise a ticket.')
         else setStatus('Answered from the manuals')
       }
       if (options?.speak && activeIdRef.current === sentId && speech?.isArmed(armed)) {
@@ -459,18 +452,15 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
           ))}
         </div>
         <div className="desk-floor">
-          <p className="section-label">Confidence floor</p>
+          <p className="section-label">Manuals</p>
           {config ? (
-            <>
-              <p className="desk-floor-value">{config.confidence_threshold}</p>
-              <p className="desk-note">
-                {config.confidence_threshold === 'none'
-                  ? `Low confidence still answers from the manual. A ticket is offered only when the manuals do not contain the fact. Set in ${config.source}.`
-                  : `Below ${config.confidence_threshold}, the desk does not guess. It offers a ticket. Set in ${config.source}.`}
-              </p>
-            </>
+            <p className="desk-note">
+              {config.confidence_threshold === 'none'
+                ? 'A cited answer stands even when confidence is low. A ticket is offered only when the manuals do not contain the fact.'
+                : `Below ${config.confidence_threshold}, the desk does not guess. It offers a ticket.`}
+            </p>
           ) : (
-            <p className="desk-note">The floor loads from expo/desk_config.json.</p>
+            <p className="desk-note">The desk is still loading.</p>
           )}
         </div>
       </aside>
@@ -553,8 +543,6 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
                         {source.title}
                       </span>
                     ))}
-                    {turn.cached && <span className="chip">Cached</span>}
-                    {turn.ingested && <span className="chip">In the Expo index</span>}
                     {!turn.ticket_id && (
                       <button
                         type="button"

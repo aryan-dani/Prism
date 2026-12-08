@@ -163,6 +163,14 @@ class ManualGroundingTest(unittest.TestCase):
         self.assertTrue(chunks)
         self.assertIsNone(prepared_refusal(question, chunks))
 
+    def test_the_thread_does_not_name_the_index(self) -> None:
+        text = Path(__file__).resolve().parents[1].joinpath("frontend/src/expo/Support.tsx").read_text(encoding="utf-8")
+        self.assertNotIn("In the Expo index", text)
+        self.assertNotIn("frequent-question cache", text)
+        self.assertNotIn(">Cached<", text)
+        self.assertNotIn("Confidence floor", text)
+        self.assertNotIn("desk_config.json", text)
+
     def test_suggestions_are_manual_questions_not_the_refusals(self) -> None:
         text = Path(__file__).resolve().parents[1].joinpath("frontend/src/expo/suggestions.ts").read_text(encoding="utf-8")
         self.assertNotIn("not heating", text.lower())
