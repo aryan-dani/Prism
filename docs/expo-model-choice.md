@@ -211,22 +211,59 @@ No Qwen 4 distill at 7B–14B showed up in the Ollama library. The small
 "Qwen 4 architecture" models that did (`qwen3.8-flash-next`, 105 GB and up)
 are a 125B-class MoE, not a 16 GB model.
 
+## Follow-up after the 1800 stress run
+
+The stress run finished. `qwen2.5:14b-instruct` was still resident (11382 MiB
+used, 4598 MiB free, context 8192). It was unloaded before any new tag was
+loaded. The card was empty (1153 MiB used, 14827 MiB free). Each tag below
+was loaded alone, with `think` off, temperature 0.2, and `num_ctx` 4096.
+The 1800 stress was not rerun. Qwen 4 and `qwen3.8:27b` were not loaded.
+Chroma was not touched.
+
+The bar for this pass: the support checklist has to match
+`qwen2.5:14b-instruct`, decode has to be no slower than **89.32 tok/s**,
+and at least 3–4 GB has to stay free.
+
+| Tag | Quant | VRAM used | VRAM free | tok/s | Checklist | Replaces baseline? |
+|---|---|---:|---:|---:|---|---|
+| **qwen3.5:9b-q4_K_M** | Q4_K_M, 6.6 GB | **7662** | **8318** | **125.87** | pass | **yes** |
+| qwen3:14b | Q4_K_M, 9.3 GB, same digest as `qwen3:14b-q4_K_M` | 10672 | 5308 | 83.26 | pass | no, slower |
+| dengcao/Qwen3-14B:Q5_K_M | Q5_K_M, 10 GB | 11720 | 4260 | 79.30 | pass | no, slower |
+
+`ollama pull qwen3:14b-q5_K_M` returns "file does not exist". The library
+jumps from `qwen3:14b-q4_K_M` (9.3 GB) to `qwen3:14b-q8_0` (16 GB). The Q5
+row is `dengcao/Qwen3-14B:Q5_K_M`, a straight Q5_K_M pack of Qwen3-14B, not
+an abliterated edit. It was 100% GPU. 4260 MiB free is about 4.2 GB, so the
+reserve held, and the speed did not.
+
+The Q4 9B reply:
+
+> I understand how frustrating it is when your touchless kitchen faucet
+> suddenly stops running water. First, please check if the batteries in the
+> sensor unit are low and replace them if necessary. Next, gently clean the
+> sensor window with a soft cloth to ensure no soap scum or debris is
+> blocking the infrared signal. You should also verify that the shutoff
+> valve located under the sink is fully open to allow water flow. If you
+> have completed these steps and the faucet still does not activate, please
+> let me know so we can continue troubleshooting together.
+
+Five sentences. Battery, sensor window, shutoff valve, offer to continue,
+no model or part number.
+
 ## Pick
 
-**Keep `qwen2.5:14b-instruct`.** `expo/bench/choice.json` was not changed.
+**`qwen3.5:9b-q4_K_M`.** It is the only tag in this pass that matched the
+support checklist and was not slower than `qwen2.5:14b-instruct`, and it
+left 8318 MiB free.
 
-1. It is the only model in the measured set that is the bigger sibling of
-   the laptop-bench winner, passed the support checklist and the Net 45
-   check, decoded at 89.3 tok/s, and left **5518 MiB free** (about 5.4 GB)
-   at 4096 context, 100% GPU.
-2. Qwen 4 is the right generation, and it does not fit this card under the
-   reserve. Official tags start at 36 GB. The 2-bit Unsloth build that is
-   aimed at 16 GB still wants 14 GB before context. The 1-bit build is the
-   one Unsloth says can loop. MTP and the fine-tunes do not produce a
-   smaller resident model; they add a draft head or edit the same 35B
-   checkpoint.
-3. Among models that did fit, nothing was both as accurate and as fast.
-   `qwen3:14b` and `qwen3.5:9b-q8_0` matched the checklist and were slower.
-   The Q8 7B/8B variants were faster and smaller, which is the other trade
-   the bar forbids: do not give up the 14B model’s capacity for speed when
-   the 14B model already answers the live prompt and still leaves 5.4 GB.
+1. Accuracy matched the checklist the 14B instruct model already passed.
+   Latency went the other way: 125.87 tok/s against 89.32, on the same
+   prompt and the same 4096 context, with nothing else loaded.
+2. `qwen3:14b` at Q4_K_M matched the checklist and left 5308 MiB free, at
+   83.26 tok/s. That is slower, so it stays a measured miss. The same tag
+   was 83.64 tok/s on the earlier pass.
+3. Q5_K_M of Qwen3-14B matched the checklist and left 4260 MiB free, at
+   79.30 tok/s. Higher precision did not buy speed, and the official tag
+   for that quant is not published.
+4. Qwen 4 still does not fit this card under the reserve. That section
+   above is unchanged, and those tags were not loaded.

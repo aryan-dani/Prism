@@ -1,12 +1,13 @@
 {
   "winner": {
-    "model": "qwen2.5:14b-instruct",
-    "vram_used_mib": 10462,
-    "vram_free_mib": 5518,
+    "model": "qwen3.5:9b-q4_K_M",
+    "vram_used_mib": 7662,
+    "vram_free_mib": 8318,
     "context_tokens": 4096,
     "processor": "100% GPU",
-    "why": "This is the 14B step up from qwen2.5:7b-instruct, the model the existing 12-question bench already picked for finance exactness (67%) and latency. Loaded alone on the RTX 5080 at 4096 context it uses 10462 MiB and leaves 5518 MiB free (about 5.4 GB), fully on the GPU, so the 3-4 GB reserve holds. Its support reply covered the battery, the sensor window, and the shutoff valve, offered to keep troubleshooting, and invented no model number. The closed-book check answered director approval and Net 45. At 89 tokens/s it was the fastest 14B-class run. qwen3:14b and qwen3.5:9b-q8_0 also passed and left about 5 GB free, but the recorded bench did not show Qwen3 beating Qwen2.5 on facts or finance, and the 9B Q8 is the smaller model. llama3.1 and mistral Q8 passed this one-item check, but that same recorded bench had them at 33% finance exactness. qwen3.8:27b was already loaded at 15436 MiB used and 544 MiB free with a CPU/GPU split, so it does not keep the reserve.",
-    "confirmation_completion": "Hello, I understand you're experiencing an issue with your kitchen faucet. Please start by checking the aerator at the end of the spout for any debris or blockages that might be causing the drip. If the issue persists after cleaning the aerator, please contact us for further assistance to diagnose the problem."
+    "support_tokens_per_second": 125.87,
+    "why": "After the 1800-conversation stress run, three unscored tags were measured alone on the RTX 5080. qwen3.5:9b-q4_K_M matched the support checklist (battery, sensor window, shutoff valve, offer to keep troubleshooting, no invented model or part number, five sentences) and decoded at 125.87 tok/s, faster than qwen2.5:14b-instruct at 89.32 tok/s. It used 7662 MiB and left 8318 MiB free. qwen3:14b (Q4_K_M) also matched the checklist but decoded at 83.26 tok/s, which is slower, so it does not replace the baseline. The official tag qwen3:14b-q5_K_M does not exist; dengcao/Qwen3-14B:Q5_K_M is that quant (10 GB) and matched the checklist at 79.30 tok/s with 4260 MiB free, also slower. The Q4 9B is the only tag that matched accuracy and was not slower, with the reserve intact.",
+    "support_response": "I understand how frustrating it is when your touchless kitchen faucet suddenly stops running water. First, please check if the batteries in the sensor unit are low and replace them if necessary. Next, gently clean the sensor window with a soft cloth to ensure no soap scum or debris is blocking the infrared signal. You should also verify that the shutoff valve located under the sink is fully open to allow water flow. If you have completed these steps and the faucet still does not activate, please let me know so we can continue troubleshooting together."
   },
   "gpu": {
     "name": "NVIDIA GeForce RTX 5080",
@@ -14,6 +15,41 @@
   },
   "method": "Generation checks went to the Ollama API at http://100.111.110.89:11434 with think disabled, temperature 0.2, and num_ctx 4096. VRAM is nvidia-smi while that model was the only one loaded. The existing Prism bench (qwen2.5:7b-instruct, qwen3:8b, llama3.1:8b-instruct-q4_K_M, mistral:7b-instruct) was not rerun. An earlier nvidia-smi pass caught gemma4:e2b still resident and was discarded; the figures below are model-alone.",
   "runs": [
+    {
+      "model": "qwen3.5:9b-q4_K_M",
+      "kind": "Q4_K_M of qwen3.5:9b, scored after the stress run",
+      "vram_used_mib": 7662,
+      "vram_free_mib": 8318,
+      "context_tokens": 4096,
+      "processor": "100% GPU",
+      "support_tokens_per_second": 125.87,
+      "support_response": "I understand how frustrating it is when your touchless kitchen faucet suddenly stops running water. First, please check if the batteries in the sensor unit are low and replace them if necessary. Next, gently clean the sensor window with a soft cloth to ensure no soap scum or debris is blocking the infrared signal. You should also verify that the shutoff valve located under the sink is fully open to allow water flow. If you have completed these steps and the faucet still does not activate, please let me know so we can continue troubleshooting together.",
+      "replaces_baseline": true
+    },
+    {
+      "model": "qwen3:14b",
+      "kind": "Q4_K_M, same digest as qwen3:14b-q4_K_M, rescored alone after the stress run",
+      "vram_used_mib": 10672,
+      "vram_free_mib": 5308,
+      "context_tokens": 4096,
+      "processor": "100% GPU",
+      "support_tokens_per_second": 83.26,
+      "support_response": "Thank you for reaching out. If your touchless kitchen faucet has stopped running water, please check the batteries first, as low or depleted batteries can cause the faucet to stop functioning. Next, ensure the sensor window is clean and free of debris, as dirt or water spots may prevent the sensor from detecting motion. Also, confirm that the shutoff valve under the sink is fully open. If these steps do not restore water flow, please let us know, and we'd be happy to help you troubleshoot further.",
+      "replaces_baseline": false,
+      "reason": "Checklist matched. 83.26 tok/s is slower than 89.32."
+    },
+    {
+      "model": "dengcao/Qwen3-14B:Q5_K_M",
+      "kind": "Q5_K_M of Qwen3-14B. Official tag qwen3:14b-q5_K_M is not in the Ollama library.",
+      "vram_used_mib": 11720,
+      "vram_free_mib": 4260,
+      "context_tokens": 4096,
+      "processor": "100% GPU",
+      "support_tokens_per_second": 79.3,
+      "support_response": "Thank you for reaching out. If your touchless kitchen faucet has stopped running water, please first check that the batteries are properly installed and not depleted. Next, clean the sensor window with a soft, dry cloth to ensure there is no dirt or buildup affecting its function. Also, make sure the shutoff valve under the sink is fully open. If these steps don't restore water flow, please let me know, and I'd be happy to help you troubleshoot further.",
+      "replaces_baseline": false,
+      "reason": "Checklist matched and 4260 MiB stayed free. 79.30 tok/s is slower than 89.32."
+    },
     {
       "model": "qwen3.5:9b-q8_0",
       "kind": "latest Qwen quant that stays under the reserve",
