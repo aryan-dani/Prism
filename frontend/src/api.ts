@@ -500,6 +500,7 @@ export type ExpoTurn = {
   ticket_id?: string | null
   ticket_summary?: ExpoTicketSummary | null
   ticket_delivery?: ExpoDelivery | null
+  canonical?: Record<string, unknown> | null
 }
 
 export type ExpoTicketSummary = {
@@ -640,7 +641,26 @@ export async function askExpoCaseStream(
   return doneResult
 }
 
-export function raiseExpoTicket(conversationId: string, turnId: string) {
+export function deleteExpoCase(id: string) {
+  return expoFetch<{ deleted: string }>(`/conversations/${id}`, { method: 'DELETE' })
+}
+
+export type ExpoFormatResult = {
+  format: string
+  content: string
+  mime: string
+  filename?: string | null
+  binary: boolean
+}
+
+export function renderExpoFormat(caseId: string, turnId: string, format: string) {
+  return expoFetch<ExpoFormatResult>(`/conversations/${caseId}/turns/${turnId}/format`, {
+    method: 'POST',
+    body: JSON.stringify({ format }),
+  })
+}
+
+export function raiseExpoTicket(conversationId: string, turnId: string | null, manual = false) {
   return expoFetch<{
     ticket_id: string
     conversation: ExpoCase
@@ -648,7 +668,7 @@ export function raiseExpoTicket(conversationId: string, turnId: string) {
     delivery?: ExpoDelivery
   }>('/tickets', {
     method: 'POST',
-    body: JSON.stringify({ conversation_id: conversationId, turn_id: turnId }),
+    body: JSON.stringify({ conversation_id: conversationId, turn_id: turnId, manual }),
   })
 }
 

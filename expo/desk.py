@@ -37,7 +37,7 @@ _WORD = re.compile(r"[a-z0-9]+")
 LOCK = threading.RLock()
 IN_FLIGHT: set[str] = set()
 # Bump when a cached reply would hide a retrieval or grounding fix.
-ANSWER_REVISION = 2
+ANSWER_REVISION = 3
 
 
 class DeskError(Exception):
@@ -106,14 +106,17 @@ def apply_threshold(raw: dict, config: dict) -> dict:
             "no_answer": True,
             "offer_ticket": True,
             "used_manuals": False,
+            "canonical": raw.get("canonical"),
         }
+    cited = bool(raw.get("used_manuals")) and not bool(raw.get("no_answer"))
     return {
         "reply": reply,
         "sources": list(raw.get("sources") or []),
         "confidence": confidence,
         "no_answer": bool(raw.get("no_answer")),
-        "offer_ticket": False,
+        "offer_ticket": not cited,
         "used_manuals": bool(raw.get("used_manuals")),
+        "canonical": raw.get("canonical"),
     }
 
 
@@ -247,6 +250,18 @@ def create_conversation() -> dict:
     return _public(conv, include_turns=True)
 
 
+def delete_conversation(conversation_id: str) -> dict:
+    """Remove one case. A later answer for that id must not recreate it."""
+    with LOCK:
+        state = _load_state()
+        if conversation_id not in state["conversations"]:
+            raise DeskError(404, "That case is not on this desk")
+        del state["conversations"][conversation_id]
+        _store_state(state)
+    IN_FLIGHT.discard(conversation_id)
+    return {"deleted": conversation_id}
+
+
 def get_conversation(conversation_id: str) -> dict:
     with LOCK:
         state = _load_state()
@@ -312,6 +327,7 @@ def lookup_cache(question: str, config: dict) -> dict | None:
             "no_answer": bool(entry.get("no_answer")),
             "offer_ticket": bool(entry.get("offer_ticket")),
             "used_manuals": bool(entry.get("used_manuals")),
+            "canonical": entry.get("canonical"),
             "cached": True,
             "cache_hits": entry["hits"],
         }
@@ -335,6 +351,7 @@ def store_cache(question: str, decided: dict, config: dict) -> None:
             "no_answer": bool(decided.get("no_answer")),
             "offer_ticket": bool(decided.get("offer_ticket")),
             "used_manuals": bool(decided.get("used_manuals")),
+            "canonical": decided.get("canonical"),
             "updated_at": _now(),
         }
         _write_json(CACHE_PATH, cache)
@@ -491,7 +508,11 @@ def ask_in_conversation(conversation_id: str, message: str, on_token=None, on_re
     model = None
     settled = False
     try:
-        cached = lookup_cache(question, config)
+        with LOCK:
+            prior_conv = _require(_load_state(), conversation_id)
+            prior = list(prior_conv.get("turns") or [])[:-1]
+        had_support = any(turn.get("role") == "support" for turn in prior)
+        cached = None if had_support else lookup_cache(question, config)
         if cached:
             decided = cached
             _emit_reply(on_token, str(decided.get("reply") or ""))
@@ -503,11 +524,13 @@ def ask_in_conversation(conversation_id: str, message: str, on_token=None, on_re
                     model=model,
                     on_token=on_token,
                     on_replace=on_replace,
+                    history=prior,
                 ),
                 config,
             )
             decided["cached"] = False
-            store_cache(question, decided, config)
+            if not had_support:
+                store_cache(question, decided, config)
         support_id = _new_id()
         try:
             ingest_exchange(conversation_id, support_id, question, decided)
@@ -528,6 +551,7 @@ def ask_in_conversation(conversation_id: str, message: str, on_token=None, on_re
             "cache_hits": decided.get("cache_hits"),
             "ingested": ingested,
             "ticket_id": None,
+            "canonical": decided.get("canonical"),
         }
         with LOCK:
             state = _load_state()
@@ -586,7 +610,7 @@ def _question_before(conv: dict, target: dict) -> str:
     return ""
 
 
-def open_ticket(conversation_id: str, turn_id: str | None = None) -> dict:
+def open_ticket(conversation_id: str, turn_id: str | None = None, *, manual: bool = False) -> dict:
     """Summarize the case and hand that summary to the one delivery adapter."""
     from expo.delivery import get_review
     from expo.seams import deliver, summarize
@@ -594,7 +618,19 @@ def open_ticket(conversation_id: str, turn_id: str | None = None) -> dict:
     with LOCK:
         state = _load_state()
         conv = _require(state, conversation_id)
-        target = _offer_target(conv, turn_id)
+        if manual:
+            target = None
+            if turn_id:
+                target = next((turn for turn in conv["turns"] if turn.get("id") == turn_id), None)
+            if target is None:
+                target = next(
+                    (turn for turn in reversed(conv["turns"]) if turn.get("role") == "support"),
+                    None,
+                )
+            if target is None:
+                target = {"id": None, "role": "support", "text": ""}
+        else:
+            target = _offer_target(conv, turn_id)
         if target.get("ticket_id"):
             existing = get_review(str(target["ticket_id"])) or {}
             return {
@@ -628,9 +664,14 @@ def open_ticket(conversation_id: str, turn_id: str | None = None) -> dict:
             delivery = deliver(payload)
         except Exception as exc:
             raise DeskError(502, "The ticket stayed on the desk. Delivery did not accept it.") from exc
-        target["ticket_id"] = ticket_id
-        target["ticket_summary"] = summary
-        target["ticket_delivery"] = delivery
+        if any(turn is target for turn in conv.get("turns") or []):
+            target["ticket_id"] = ticket_id
+            target["ticket_summary"] = summary
+            target["ticket_delivery"] = delivery
+        else:
+            conv["ticket_id"] = ticket_id
+            conv["ticket_summary"] = summary
+            conv["ticket_delivery"] = delivery
         conv["revision"] = int(conv.get("revision") or 0) + 1
         conv["updated_at"] = _now()
         _store_state(state)
@@ -640,6 +681,66 @@ def open_ticket(conversation_id: str, turn_id: str | None = None) -> dict:
             "delivery": delivery,
             "conversation": _public(conv, include_turns=True),
         }
+
+
+def render_turn_format(conversation_id: str, turn_id: str, fmt: str) -> dict:
+    """Re-render the stored canonical answer. No retrieval and no model call."""
+    import base64
+
+    from prism.core.answer import CanonicalAnswer
+    from prism.core.renderers import render
+    from prism.core.renderers.excel import can_render
+    from prism.core.renderers.excel import render as render_excel
+
+    name = (fmt or "").strip().lower()
+    if name not in {"prose", "json", "xml", "excel", "email"}:
+        raise DeskError(400, "format must be prose, json, xml, excel, or email")
+    with LOCK:
+        conv = _require(_load_state(), conversation_id)
+        turn = next((item for item in conv.get("turns") or [] if item.get("id") == turn_id), None)
+    if turn is None or turn.get("role") != "support":
+        raise DeskError(404, "That reply is not on this case")
+    raw = turn.get("canonical")
+    if not isinstance(raw, dict):
+        raise DeskError(400, "This reply has no canonical answer")
+    answer = CanonicalAnswer.model_validate(raw)
+    if name == "excel":
+        data = render_excel(answer) if can_render(answer) else _excel_fallback(answer)
+        return {
+            "format": "excel",
+            "content": base64.b64encode(data).decode("ascii"),
+            "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "filename": "prism_answer.xlsx",
+            "binary": True,
+        }
+    rendered = render(answer, name, polish=False) if name == "email" else render(answer, name)
+    return {
+        "format": name,
+        "content": rendered.content,
+        "mime": rendered.mime_type,
+        "filename": None,
+        "binary": False,
+    }
+
+
+def _excel_fallback(answer) -> bytes:
+    """Spreadsheet of the fields already on the canonical object."""
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "Prism Answer"
+    sheet.append(["Field", "Value"])
+    sheet.append(["Query", answer.query])
+    sheet.append(["Answer", answer.direct_answer])
+    sheet.append(["Confidence", answer.confidence])
+    for source in answer.sources or []:
+        sheet.append(["Source", source])
+    buf = BytesIO()
+    book.save(buf)
+    return buf.getvalue()
 
 
 def list_tickets() -> dict:

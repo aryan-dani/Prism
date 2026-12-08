@@ -52,7 +52,7 @@ def _source_list(chunks: list, answer) -> list[dict]:
     return list(by_url.values())
 
 
-def answer_question(question: str, *, model: str, on_token=None, on_replace=None) -> dict:
+def answer_question(question: str, *, model: str, on_token=None, on_replace=None, history=None) -> dict:
     from prism.core.answer import no_context_answer
     from prism.ingest.chunk import count_tokens
 
@@ -62,9 +62,14 @@ def answer_question(question: str, *, model: str, on_token=None, on_replace=None
     if not question:
         raise ValueError("question is empty")
 
+    earlier = [
+        str(turn.get("text") or "")
+        for turn in (history or [])
+        if turn.get("role") == "user" and str(turn.get("text") or "").strip()
+    ]
     picked = []
     budget = 2800
-    for chunk in retrieve(question):
+    for chunk in retrieve(question, earlier=earlier):
         cost = count_tokens(chunk.text)
         if picked and cost > budget:
             break
@@ -82,9 +87,17 @@ def answer_question(question: str, *, model: str, on_token=None, on_replace=None
             "used_manuals": False,
             "no_answer": True,
             "model": model,
+            "canonical": blank.model_dump(),
         }
 
-    answer = generate(question, picked, model, on_token=on_token, on_replace=on_replace)
+    answer = generate(
+        question,
+        picked,
+        model,
+        on_token=on_token,
+        on_replace=on_replace,
+        history=history,
+    )
     return {
         "reply": _present(answer),
         "confidence": answer.confidence,
@@ -92,4 +105,5 @@ def answer_question(question: str, *, model: str, on_token=None, on_replace=None
         "used_manuals": not answer.no_answer,
         "no_answer": bool(answer.no_answer),
         "model": model,
+        "canonical": answer.model_dump(),
     }

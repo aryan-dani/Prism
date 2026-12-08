@@ -30,6 +30,7 @@ from expo.desk import (  # noqa: E402
     DeskError,
     ask_in_conversation,
     create_conversation,
+    delete_conversation,
     get_config,
     get_conversation,
     get_ticket,
@@ -37,6 +38,7 @@ from expo.desk import (  # noqa: E402
     list_tickets,
     live_count,
     open_ticket,
+    render_turn_format,
 )
 from expo.warmup import WarmError, warm  # noqa: E402
 from prism.core.ollama_client import SHOWFLOOR_OLLAMA_HOST, use_ollama_host  # noqa: E402
@@ -75,6 +77,11 @@ class AskRequest(BaseModel):
 class TicketRequest(BaseModel):
     conversation_id: str
     turn_id: str | None = None
+    manual: bool = False
+
+
+class FormatRequest(BaseModel):
+    format: str
 
 
 def _free_gb(vram_bytes: int) -> float | None:
@@ -135,6 +142,22 @@ def new_conversation():
 def conversation(conversation_id: str):
     try:
         return get_conversation(conversation_id)
+    except DeskError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+
+
+@app.delete("/conversations/{conversation_id}")
+def remove_conversation(conversation_id: str):
+    try:
+        return delete_conversation(conversation_id)
+    except DeskError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+
+
+@app.post("/conversations/{conversation_id}/turns/{turn_id}/format")
+def turn_format(conversation_id: str, turn_id: str, body: FormatRequest):
+    try:
+        return render_turn_format(conversation_id, turn_id, body.format)
     except DeskError as exc:
         raise HTTPException(exc.status, exc.message) from exc
 
@@ -211,7 +234,7 @@ def ticket_one(ticket_id: str):
 @app.post("/tickets")
 def tickets(body: TicketRequest):
     try:
-        return open_ticket(body.conversation_id, body.turn_id)
+        return open_ticket(body.conversation_id, body.turn_id, manual=body.manual)
     except DeskError as exc:
         raise HTTPException(exc.status, exc.message) from exc
 

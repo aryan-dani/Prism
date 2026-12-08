@@ -8,18 +8,18 @@ leave ``deliver`` as the Kohler handoff.
 from __future__ import annotations
 
 
-def retrieve(question: str, *, top_k: int = 6) -> list:
+def retrieve(question: str, *, top_k: int = 6, earlier: list[str] | None = None) -> list:
     """Manual index only. Does not call a model."""
     from expo.workflow import retrieve_manuals
 
-    return retrieve_manuals(question, top_k=top_k)
+    return retrieve_manuals(question, top_k=top_k, earlier=earlier)
 
 
-def generate(question: str, chunks: list, model: str, on_token=None, on_replace=None):
+def generate(question: str, chunks: list, model: str, on_token=None, on_replace=None, history=None):
     """Answer plug-in. This is the model call."""
     from expo.workflow import _answer
 
-    return _answer(question, chunks, model, on_token=on_token, on_replace=on_replace)
+    return _answer(question, chunks, model, on_token=on_token, on_replace=on_replace, history=history)
 
 
 def summarize(turns: list[dict]) -> dict:

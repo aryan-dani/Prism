@@ -52,7 +52,7 @@ def _boot() -> None:
     sys.path.insert(0, str(BACKEND))
 
 
-def retrieve_manuals(question: str, *, top_k: int = 6) -> list:
+def retrieve_manuals(question: str, *, top_k: int = 6, earlier: list[str] | None = None) -> list:
     from prism.core.store import RetrievedChunk, tokenize
 
     from expo.manuals import rank_manual_indexes
@@ -61,7 +61,7 @@ def retrieve_manuals(question: str, *, top_k: int = 6) -> list:
         data = pickle.load(handle)
     bm25 = data["bm25"]
     scores = [float(score) for score in bm25.get_scores(tokenize(question))]
-    chosen = rank_manual_indexes(data["docs"], data["metadatas"], scores, question)[:top_k]
+    chosen = rank_manual_indexes(data["docs"], data["metadatas"], scores, question, earlier)[:top_k]
     return [
         RetrievedChunk(
             id=data["ids"][index],
@@ -116,11 +116,14 @@ def _refuse_cross_product(question: str, answer, chunks: list | None = None):
     toilet = _asks(question, r"\btoilet\b|\bnumi\b")
     battery = _asks(question, r"remote|coin battery|button cell|\bbattery\b")
     family = _named_family(question)
-    matched = "\n".join(
-        chunk.text or ""
-        for chunk in (chunks or [])
-        if family and _manual_family(str(chunk.metadata.get("filename") or "")) == family
-    ).lower()
+    grouped: dict[str, list] = {}
+    for chunk in chunks or []:
+        chunk_family = _manual_family(str(chunk.metadata.get("filename") or ""))
+        if chunk_family:
+            grouped.setdefault(chunk_family, []).append(chunk)
+    if family is None and len(grouped) == 1:
+        family = next(iter(grouped))
+    matched = "\n".join(chunk.text or "" for chunk in grouped.get(family or "", [])).lower()
     reply_l = reply.lower()
     borrowed_phrases = ["filter screen", "spray wand", "cr2032", "6 month", "2 year"]
     if family != "bidet":
@@ -148,6 +151,7 @@ def _refuse_cross_product(question: str, answer, chunks: list | None = None):
             re.search(r"quarter|एक-चौथाई|टाइट", reply, re.IGNORECASE)
             and not fan
             and not toilet
+            and family != "bidet"
             and not _asks(question, r"bidet|\bblade\b")
         )
     )
@@ -180,7 +184,17 @@ def _chunk_text(chunk) -> str:
     return str(getattr(message, "content", "") or "")
 
 
-def _answer(question: str, chunks: list, model: str, on_token=None, on_replace=None):
+def _history_text(history: list[dict] | None) -> str:
+    lines = []
+    for turn in (history or [])[-6:]:
+        role = "Customer" if turn.get("role") == "user" else "Desk"
+        text = str(turn.get("text") or "").strip()
+        if text:
+            lines.append(f"{role}: {text[:700]}")
+    return "\n".join(lines)
+
+
+def _answer(question: str, chunks: list, model: str, on_token=None, on_replace=None, history=None):
     from prism.core.answer import SYSTEM_PROMPT, CanonicalAnswer, _build_user_prompt
     from prism.core.answer_polish import polish_answer
     from prism.core.ollama_client import get_ollama_client, keep_alive_value
@@ -196,7 +210,9 @@ def _answer(question: str, chunks: list, model: str, on_token=None, on_replace=N
         question,
         "customer_support",
         chunks,
+        _history_text(history),
         extra_notes=[
+            "Answer the latest customer question. Earlier turns only resolve words like it, that, or the same seat. If this question names a product, do not keep answering about an earlier product.",
             "The homeowner is asking about one product. Use a context chunk only if it describes that same product.",
             "Do not copy a warranty name, warranty length, part number, battery type, or troubleshooting step from a different Kohler product. If every chunk is about another product, set no_answer to true and confidence to low.",
             "Do not state whether this customer's order shipped, was delivered, or was paid. The manuals do not contain that. Set no_answer to true and confidence to low, and say a specialist can open a ticket.",

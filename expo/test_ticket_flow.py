@@ -251,7 +251,7 @@ class TicketFlowTest(unittest.TestCase):
             },
             self._ranks("none"),
         )
-        self.assertFalse(decided["offer_ticket"])
+        self.assertTrue(decided["offer_ticket"])
         self.assertNotIn("confidence floor", decided["reply"])
         self.assertIn("order", decided["reply"])
 
@@ -285,6 +285,103 @@ class TicketFlowTest(unittest.TestCase):
             config,
         )
         self.assertIsNone(desk.lookup_cache(question, config))
+
+    def test_cited_low_answer_is_not_a_ticket(self) -> None:
+        decided = desk.apply_threshold(
+            {
+                "reply": "Power Save reduces the heated seat temperature.",
+                "confidence": "low",
+                "no_answer": False,
+                "sources": [{"title": "Numi User-manual.pdf", "source_url": "expo://corpus/Numi User-manual.pdf"}],
+                "used_manuals": True,
+            },
+            self._ranks("none"),
+        )
+        self.assertFalse(decided["offer_ticket"])
+
+    def test_missing_manual_fact_recommends_a_ticket(self) -> None:
+        decided = desk.apply_threshold(
+            {
+                "reply": "The Sensate file does not include seating steps.",
+                "confidence": "low",
+                "no_answer": True,
+                "sources": [{"title": "Sensate Technical Reference Manual.docx", "source_url": "expo://x"}],
+                "used_manuals": False,
+            },
+            self._ranks("none"),
+        )
+        self.assertTrue(decided["offer_ticket"])
+        self.assertIn("seating", decided["reply"])
+
+    def test_manual_raise_on_a_cited_answer_stays_in_the_outbox(self) -> None:
+        created = create_conversation()
+        with desk.LOCK:
+            state = desk._load_state()
+            conv = state["conversations"][created["id"]]
+            conv["turns"] = [
+                {"id": "u1", "role": "user", "text": "How do I clean the Blade spray wand?", "at": desk._now()},
+                {
+                    "id": "s1",
+                    "role": "support",
+                    "text": "Clean the spray tip with a soft brush.",
+                    "at": desk._now(),
+                    "offer_ticket": False,
+                    "used_manuals": True,
+                    "no_answer": False,
+                },
+            ]
+            desk._store_state(state)
+        result = desk.open_ticket(created["id"], "s1", manual=True)
+        self.assertEqual(result["delivery"]["channel"], "local_outbox")
+        self.assertFalse(result["delivery"]["emailed"])
+        self.assertEqual(result["summary"]["product"], "Blade")
+        stored = get_conversation(created["id"])
+        turn = next(item for item in stored["turns"] if item["id"] == "s1")
+        self.assertEqual(turn["ticket_id"], result["ticket_id"])
+
+    def test_delete_removes_the_case_and_does_not_recreate_it(self) -> None:
+        created = create_conversation()
+        other = create_conversation()
+        self.assertEqual(desk.delete_conversation(created["id"])["deleted"], created["id"])
+        with self.assertRaises(DeskError):
+            get_conversation(created["id"])
+        self.assertEqual(get_conversation(other["id"])["id"], other["id"])
+
+    def test_format_renders_the_stored_object_without_a_model(self) -> None:
+        created = create_conversation()
+        canonical = {
+            "query": "How do I clean the Blade spray wand?",
+            "domain": "customer_support",
+            "direct_answer": "Clean the spray tip with a soft-bristled brush and hot water.",
+            "key_facts": [
+                {"label": "Tool", "value": "soft-bristled brush"},
+                {"label": "Water", "value": "hot"},
+                {"label": "Part", "value": "spray tip"},
+            ],
+            "steps": ["Raise the lid and seat.", "Extend the wand.", "Clean the tip."],
+            "table": None,
+            "caveats": [],
+            "sources": ["expo://corpus/BladeHomeownerGuide (1).pdf"],
+            "confidence": "high",
+            "no_answer": False,
+        }
+        with desk.LOCK:
+            state = desk._load_state()
+            state["conversations"][created["id"]]["turns"] = [
+                {"id": "s1", "role": "support", "text": canonical["direct_answer"], "canonical": canonical}
+            ]
+            desk._store_state(state)
+        prose = desk.render_turn_format(created["id"], "s1", "prose")
+        json_body = desk.render_turn_format(created["id"], "s1", "json")
+        xml_body = desk.render_turn_format(created["id"], "s1", "xml")
+        email = desk.render_turn_format(created["id"], "s1", "email")
+        excel = desk.render_turn_format(created["id"], "s1", "excel")
+        self.assertIn("soft-bristled brush", prose["content"])
+        self.assertIn("spray tip", json_body["content"])
+        self.assertIn("<", xml_body["content"])
+        self.assertTrue(email["content"].startswith("Subject:"))
+        self.assertTrue(excel["binary"])
+        self.assertGreater(len(excel["content"]), 20)
 
 
 if __name__ == "__main__":

@@ -71,14 +71,27 @@ def symptom_pattern(question: str) -> re.Pattern[str] | None:
     return None
 
 
+def product_for(question: str, earlier: list[str] | None = None) -> str | None:
+    """The product this turn is about. A name in the latest question wins."""
+    named = named_product(question)
+    if named:
+        return named
+    for text in reversed(earlier or []):
+        named = named_product(text)
+        if named:
+            return named
+    return None
+
+
 def rank_manual_indexes(
     docs: list[str],
     metas: list[dict],
     scores: list[float],
     question: str,
+    earlier: list[str] | None = None,
 ) -> list[int]:
     """Manual chunks for this question, symptom passages first."""
-    product = named_product(question)
+    product = product_for(question, earlier)
     pattern = symptom_pattern(question)
     hits: list[tuple[int, float]] = []
     rest: list[tuple[int, float]] = []
@@ -232,6 +245,52 @@ def _uses_passage(answer_text: str, rows: list[tuple[str, str]]) -> bool:
     return any(marker in blob and marker in passage_blob for marker in markers)
 
 
+_FOLLOW_STOP = {
+    "after",
+    "again",
+    "does",
+    "from",
+    "have",
+    "that",
+    "this",
+    "what",
+    "when",
+    "where",
+    "with",
+    "your",
+}
+
+
+def lexical_passages(question: str, chunks: list, *, limit: int = 2) -> list[tuple[str, str]]:
+    """Paragraphs that share at least two content words with the question."""
+    words = [
+        word
+        for word in re.findall(r"[a-z]{4,}", (question or "").lower())
+        if word not in _FOLLOW_STOP
+    ]
+    if len(words) < 2:
+        return []
+    tail = words[-2:]
+    scored: list[tuple[int, int, str, str]] = []
+    for chunk in chunks:
+        filename = str(chunk.metadata.get("filename") or "Manual")
+        for paragraph in _paragraphs(chunk.text or ""):
+            low = paragraph.lower()
+            hits = [word for word in words if word in low]
+            tail_hits = sum(1 for word in tail if word in low)
+            if len(hits) >= 2 and tail_hits >= 1:
+                scored.append((tail_hits, len(hits), filename, paragraph))
+    scored.sort(key=lambda item: (-item[0], -item[1]))
+    found: list[tuple[str, str]] = []
+    for _tail, _score, filename, paragraph in scored:
+        if any(_too_similar(paragraph, previous) for _name, previous in found):
+            continue
+        found.append((filename, paragraph))
+        if len(found) >= limit:
+            break
+    return found
+
+
 def ground_manual_answer(question: str, chunks: list, answer):
     """Keep a model answer that uses the chunk. Replace a refusal that denies it.
 
@@ -262,10 +321,12 @@ def ground_manual_answer(question: str, chunks: list, answer):
         answer.sources = _urls(chunks, filename)
         return answer
 
-    rows = passages(chunks, symptom_pattern(question))
     denial = bool(getattr(answer, "no_answer", False)) or bool(
         _DENIAL.search(getattr(answer, "direct_answer", "") or "")
     )
+    rows = passages(chunks, symptom_pattern(question))
+    if not rows and denial:
+        rows = lexical_passages(question, chunks)
     if rows and (denial or not _uses_passage(getattr(answer, "direct_answer", "") or "", rows)):
         cited = rows[0][0]
         answer.direct_answer = f"{cited}: " + " ".join(text for _name, text in rows)

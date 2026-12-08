@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import unittest
 
-from expo.manuals import DirectAnswerTap, ground_manual_answer
+from pathlib import Path
+
+from expo.manuals import DirectAnswerTap, ground_manual_answer, product_for
 from expo.workflow import _refuse_cross_product, retrieve_manuals
 
 
@@ -80,6 +82,40 @@ class ManualGroundingTest(unittest.TestCase):
         refused = _refuse_cross_product("The Numi seat is not heating.", answer, chunks)
         self.assertTrue(refused.no_answer)
         self.assertNotIn("CR2032", refused.direct_answer)
+
+    def test_retract_follow_up_stays_on_the_blade_manual(self) -> None:
+        question = "After I extend it, how do I retract the wand?"
+        chunks = retrieve_manuals(question, earlier=["How do I clean the Blade spray wand?"])
+        self.assertTrue(any("blade" in str(chunk.metadata.get("filename") or "").lower() for chunk in chunks))
+        answer = ground_manual_answer(
+            question,
+            chunks,
+            _Answer("The manuals do not establish that for the product you asked about."),
+        )
+        self.assertIn("retract", answer.direct_answer.lower())
+        kept = _refuse_cross_product(question, answer, chunks)
+        self.assertFalse(kept.no_answer)
+        self.assertIn("retract", kept.direct_answer.lower())
+
+    def test_follow_up_keeps_the_product_until_the_question_names_another(self) -> None:
+        self.assertEqual(product_for("How do I put the wand back?", ["How do I clean the Blade spray wand?"]), "blade")
+        self.assertEqual(product_for("What does Power Save do on the Numi?", ["How do I clean the Blade spray wand?"]), "numi")
+
+    def test_suggestions_are_manual_questions_not_the_refusals(self) -> None:
+        text = Path(__file__).resolve().parents[1].joinpath("frontend/src/expo/suggestions.ts").read_text(encoding="utf-8")
+        self.assertNotIn("not heating", text.lower())
+        self.assertNotIn("seat the sensate", text.lower())
+        self.assertGreaterEqual(text.count("?"), 8)
+        for question, filename, needle in (
+            ("What coin battery does the smart bathroom fan remote use?", "SFC", "2032"),
+            ("How do I clean the Blade spray wand?", "Blade", "clogged"),
+            ("What does Power Save do on the Numi toilet?", "Numi", "heated seat"),
+        ):
+            chunks = retrieve_manuals(question)
+            blob = "\n".join(chunk.text for chunk in chunks).lower()
+            self.assertTrue(chunks, question)
+            self.assertIn(filename.lower(), str(chunks[0].metadata.get("filename") or "").lower())
+            self.assertIn(needle, blob)
 
     def test_direct_answer_tap_reads_json_string(self) -> None:
         tap = DirectAnswerTap()

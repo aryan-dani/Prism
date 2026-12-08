@@ -2,15 +2,19 @@ import { useEffect, useRef, useState } from 'react'
 import {
   askExpoCaseStream,
   createExpoCase,
+  deleteExpoCase,
   getExpoCase,
   getExpoConfig,
   listExpoCases,
   raiseExpoTicket,
+  renderExpoFormat,
   type ExpoCase,
   type ExpoConfig,
   type ExpoTurn,
 } from '../api'
+import FormatPanel from '../mayhem/FormatPanel'
 import { createLiveSpeech, type LiveSpeech } from './liveSpeech'
+import { EXPO_SUGGESTIONS } from './suggestions'
 
 type Props = {
   warmNote?: string | null
@@ -18,11 +22,13 @@ type Props = {
   onReview: (ticketId?: string) => void
 }
 
-const PROMPTS = [
-  'The Blade spray is weak. What should I check first?',
-  'How do I seat the Sensate faucet?',
-  'The Numi seat is not heating.',
-]
+const FORMATS = [
+  { id: 'prose', label: 'Prose' },
+  { id: 'json', label: 'JSON' },
+  { id: 'xml', label: 'XML' },
+  { id: 'excel', label: 'Excel' },
+  { id: 'email', label: 'Email' },
+] as const
 
 const STATUS_LABEL: Record<string, string> = {
   thinking: 'Thinking',
@@ -75,6 +81,8 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
   const [canSpeak, setCanSpeak] = useState(false)
   const [panel, setPanel] = useState<'case' | 'comms'>('case')
   const [awaitingToken, setAwaitingToken] = useState(false)
+  const [formatView, setFormatView] = useState<{ turnId: string; format: string; content: string } | null>(null)
+  const [formatBusy, setFormatBusy] = useState<string | null>(null)
 
   const activeIdRef = useRef<string | null>(null)
   const revisions = useRef<Record<string, number>>({})
@@ -86,6 +94,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
   const sendRef = useRef<(text: string, options?: { speak?: boolean; startedAt?: number }) => void>(() => {})
   const speechRef = useRef<LiveSpeech | null>(null)
   const streamingRef = useRef<Record<string, ExpoTurn | null>>({})
+  const deletedRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     const speech = createLiveSpeech({
@@ -108,6 +117,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
   }, [])
 
   function remember(conv: ExpoCase) {
+    if (deletedRef.current.has(conv.id)) return
     revisions.current[conv.id] = Math.max(revisions.current[conv.id] ?? 0, conv.revision ?? 0)
     if (conv.turns) bodies.current[conv.id] = conv
     setCases((prev) => {
@@ -159,7 +169,9 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
     const id = activeId
     const timer = window.setInterval(() => {
       void getExpoCase(id)
-        .then((conv) => acceptRef.current(conv))
+        .then((conv) => {
+          if (!deletedRef.current.has(id)) acceptRef.current(conv)
+        })
         .catch(() => undefined)
     }, 1500)
     return () => window.clearInterval(timer)
@@ -253,7 +265,13 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
       acceptRef.current(result.conversation)
       if (speech?.isArmed(armed) ?? true) {
         if (result.turn.cached) setStatus('Answered from the frequent-question cache')
-        else if (result.turn.offer_ticket) setStatus('Below the confidence floor. No repair fact was stated.')
+        else if (result.turn.offer_ticket) {
+          setStatus(
+            (result.turn.text || '').includes('confidence floor')
+              ? 'Below the confidence floor. No repair fact was stated.'
+              : 'The manuals do not cover that. You can raise a ticket.',
+          )
+        }
         else setStatus('Answered from the manuals')
       }
       if (options?.speak && activeIdRef.current === sentId && speech?.isArmed(armed)) {
@@ -279,6 +297,72 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
 
   sendRef.current = (text, options) => {
     void send(text, options)
+  }
+
+  async function removeCase(id: string) {
+    const snapshot = cases
+    deletedRef.current.add(id)
+    const remaining = cases.filter((item) => item.id !== id)
+    setCases(remaining)
+    delete bodies.current[id]
+    try {
+      await deleteExpoCase(id)
+    } catch (err) {
+      deletedRef.current.delete(id)
+      setCases(snapshot)
+      setStatus(err instanceof Error ? err.message : 'Could not delete that case')
+      return
+    }
+    if (activeIdRef.current !== id) return
+    streamingRef.current[id] = null
+    const next = remaining[0]
+    if (!next) {
+      activeIdRef.current = null
+      setActiveId(null)
+      setTurns([])
+      setFormatView(null)
+      return
+    }
+    activeIdRef.current = next.id
+    setActiveId(next.id)
+    setFormatView(null)
+    try {
+      const full = await getExpoCase(next.id)
+      acceptRef.current(full)
+    } catch (err) {
+      setTurns([])
+      setStatus(err instanceof Error ? err.message : 'Could not open the next case')
+    }
+  }
+
+  async function openFormat(turn: ExpoTurn, format: string) {
+    if (!activeId || !turn.canonical) return
+    if (format === 'prose' && formatView?.format === 'prose') {
+      setFormatView(null)
+      return
+    }
+    setFormatBusy(`${turn.id}:${format}`)
+    try {
+      const result = await renderExpoFormat(activeId, turn.id, format)
+      if (result.binary) {
+        const bytes = Uint8Array.from(atob(result.content), (char) => char.charCodeAt(0))
+        const blob = new Blob([bytes], { type: result.mime })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = result.filename || 'prism_answer.xlsx'
+        link.click()
+        URL.revokeObjectURL(url)
+        setFormatView({ turnId: turn.id, format: 'excel', content: result.filename || 'prism_answer.xlsx' })
+      } else {
+        setFormatView({ turnId: turn.id, format: result.format, content: result.content })
+      }
+      setStatus(`Showing the same answer as ${format}`)
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : 'Could not render that format')
+    } finally {
+      setFormatBusy(null)
+    }
   }
 
   async function openCase(id: string) {
@@ -314,7 +398,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
     const caseId = activeId
     setRaising(turnId)
     try {
-      const result = await raiseExpoTicket(caseId, turnId)
+      const result = await raiseExpoTicket(caseId, turnId, true)
       acceptRef.current(result.conversation)
       const detail = result.delivery?.detail
       setStatus(detail || `Ticket ${result.ticket_id} is in the local outbox. No email was sent.`)
@@ -355,19 +439,23 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
         <div className="desk-queue-list" role="list">
           {cases.length === 0 && <p className="desk-note">No cases yet.</p>}
           {cases.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              role="listitem"
-              className={`desk-case-link${item.id === activeId ? ' is-active' : ''}`}
-              onClick={() => void openCase(item.id)}
-            >
-              <span className="desk-case-title">{item.title}</span>
-              <span className={`desk-pill desk-pill-${item.pending || thinking[item.id] ? 'thinking' : item.status}`}>
-                {STATUS_LABEL[item.pending || thinking[item.id] ? 'thinking' : item.status] ?? item.status}
-              </span>
-              <span className="desk-case-preview">{item.preview}</span>
-            </button>
+            <div key={item.id} className={`desk-case-row${item.id === activeId ? ' is-active' : ''}`} role="listitem">
+              <button type="button" className="desk-case-link" onClick={() => void openCase(item.id)}>
+                <span className="desk-case-title">{item.title}</span>
+                <span className={`desk-pill desk-pill-${item.pending || thinking[item.id] ? 'thinking' : item.status}`}>
+                  {STATUS_LABEL[item.pending || thinking[item.id] ? 'thinking' : item.status] ?? item.status}
+                </span>
+                <span className="desk-case-preview">{item.preview}</span>
+              </button>
+              <button
+                type="button"
+                className="desk-case-delete"
+                aria-label={`Delete ${item.title}`}
+                onClick={() => void removeCase(item.id)}
+              >
+                Delete
+              </button>
+            </div>
           ))}
         </div>
         <div className="desk-floor">
@@ -423,7 +511,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
               <h2>The desk is clear.</h2>
               <p>Ask about a fixture, a part, or a warranty step. The reply stays on this case.</p>
               <div className="suggestions">
-                {PROMPTS.map((prompt) => (
+                {EXPO_SUGGESTIONS.map((prompt) => (
                   <button key={prompt} type="button" className="suggestion" onClick={() => void send(prompt)}>
                     {prompt}
                   </button>
@@ -439,35 +527,50 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
               </header>
               <p>{turn.text}</p>
               {turn.role === 'support' && (
-                <div className="desk-meta">
-                  {turn.confidence && (
-                    <span className={`chip conf ${confidenceTone(turn.confidence)}`}>{turn.confidence} confidence</span>
+                <div className="desk-actions">
+                  {turn.canonical && (
+                    <div className="desk-formats" role="toolbar" aria-label="Same answer, five formats">
+                      {FORMATS.map((fmt) => (
+                        <button
+                          key={fmt.id}
+                          type="button"
+                          className={`format-btn format-${fmt.id}${formatView?.turnId === turn.id && formatView.format === fmt.id ? ' is-active' : ''}`}
+                          disabled={formatBusy !== null}
+                          onClick={() => void openFormat(turn, fmt.id)}
+                        >
+                          {formatBusy === `${turn.id}:${fmt.id}` ? '…' : fmt.label}
+                        </button>
+                      ))}
+                    </div>
                   )}
-                  {turn.sources?.map((source) => (
-                    <span className="chip source" key={source.source_url || source.title}>
-                      {source.title}
-                    </span>
-                  ))}
-                  {turn.cached && <span className="chip">Cached</span>}
-                  {turn.ingested && <span className="chip">In the Expo index</span>}
+                  <div className="desk-action-meta">
+                    {turn.confidence && (
+                      <span className={`chip conf ${confidenceTone(turn.confidence)}`}>{turn.confidence} confidence</span>
+                    )}
+                    {turn.sources?.map((source) => (
+                      <span className="chip source" key={source.source_url || source.title}>
+                        {source.title}
+                      </span>
+                    ))}
+                    {turn.cached && <span className="chip">Cached</span>}
+                    {turn.ingested && <span className="chip">In the Expo index</span>}
+                    {!turn.ticket_id && (
+                      <button
+                        type="button"
+                        className="desk-raise"
+                        disabled={raising === turn.id}
+                        onClick={() => void raise(turn.id)}
+                      >
+                        {raising === turn.id ? 'Raising…' : 'Raise a ticket'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
-              {turn.sources && turn.sources.length > 0 && (
-                <ul className="desk-sources">
-                  {turn.sources.map((source) => (
-                    <li key={source.source_url || source.title}>{source.title}</li>
-                  ))}
-                </ul>
-              )}
-              {turn.offer_ticket && !turn.ticket_id && (
-                <button
-                  type="button"
-                  className="btn btn-primary desk-ticket"
-                  disabled={raising === turn.id}
-                  onClick={() => void raise(turn.id)}
-                >
-                  {raising === turn.id ? 'Raising…' : 'Raise a ticket'}
-                </button>
+              {formatView?.turnId === turn.id && (
+                <div className="thread-format">
+                  <FormatPanel format={formatView.format} content={formatView.content} onClose={() => setFormatView(null)} />
+                </div>
               )}
               {turn.ticket_id && turn.ticket_summary && (
                 <div className="desk-handoff">

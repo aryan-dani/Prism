@@ -15,10 +15,9 @@ import {
   LISTEN_RESTART_MS,
   VAD_ARM_MS,
   VAD_HOT_FRAMES,
-  isClearSpeech,
-  isSpokenEcho,
   pickEnglishVoice,
   playbackGate,
+  shouldStopForSpeech,
   speechRecognitionCtor,
   splitSentences,
   transcriptOf,
@@ -71,11 +70,19 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     }
   }
 
-  function haltVad() {
+  function haltMeter() {
     stopVad?.()
     stopVad = null
+  }
+
+  function haltBarge() {
     stopBarge?.()
     stopBarge = null
+  }
+
+  function haltVad() {
+    haltMeter()
+    haltBarge()
   }
 
   function bump(): number {
@@ -108,7 +115,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   }
 
   async function startVad(armed: number) {
-    haltVad()
+    haltMeter()
     if (!navigator.mediaDevices?.getUserMedia) return
     let stream: MediaStream
     try {
@@ -238,7 +245,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     rec.onresult = (event) => {
       if (token !== armed || !speaking) return
       const heard = transcriptOf(event.results)
-      if (!isClearSpeech(heard) || isSpokenEcho(heard, spoken)) return
+      if (!shouldStopForSpeech(heard, spoken)) return
       try {
         rec.abort()
       } catch {
@@ -269,7 +276,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     }
   }
 
-  function listen() {
+  function listen(options?: { quiet?: boolean }) {
     if (!live || speaking) return
     const Ctor = speechRecognitionCtor()
     if (!Ctor) return
@@ -334,7 +341,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     try {
       rec.start()
       handlers.onListening(true)
-      handlers.onStatus('Listening… pause to send')
+      if (!options?.quiet) handlers.onStatus('Listening… pause to send')
     } catch {
       handlers.onListening(false)
       handlers.onStatus('Could not start the microphone')
@@ -344,7 +351,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   function interrupt() {
     bump()
     handlers.onStatus('Interrupted. Listening…')
-    if (live) listen()
+    if (live) listen({ quiet: true })
   }
 
   function dispose() {

@@ -12,12 +12,13 @@ export const FIRST_WORD_MARK_MS = 200
 
 export const LISTEN_RESTART_MS = 180
 /** Measure the speaker leak before any barge-in gate is armed. */
-export const VAD_ARM_MS = 450
-/** About half a second of input that is clearly louder than playback. */
-export const VAD_HOT_FRAMES = 28
+export const VAD_ARM_MS = 280
+/** About 200 ms of input that is clearly louder than playback. */
+export const VAD_HOT_FRAMES = 12
 
 export function playbackGate(floor: number): number {
-  return Math.max(0.18, floor * 2.6)
+  const baseline = Number.isFinite(floor) ? Math.max(0, floor) : 0.02
+  return Math.max(0.055, baseline + 0.045, baseline * 1.45)
 }
 
 export function isClearSpeech(transcript: string): boolean {
@@ -37,12 +38,19 @@ export function isSpokenEcho(heard: string, spoken: string): boolean {
   if (!heardNorm) return true
   if (!spokenNorm) return false
   if (spokenNorm.includes(heardNorm)) return true
-  const heardWords = new Set(heardNorm.split(' ').filter((word) => word.length >= 3))
-  if (heardWords.size === 0) return true
+  const heardWords = heardNorm.split(' ').filter((word) => word.length >= 3)
+  if (heardWords.length === 0) return true
   const spokenWords = new Set(spokenNorm.split(' '))
-  let overlap = 0
-  for (const word of heardWords) if (spokenWords.has(word)) overlap += 1
-  return overlap / heardWords.size >= 0.6
+  const novel = heardWords.filter((word) => !spokenWords.has(word))
+  if (novel.some((word) => word.length >= 4)) return false
+  if (novel.length >= 2) return false
+  return true
+}
+
+/** Real speech interrupts. Echo of the reply and empty recognition do not. */
+export function shouldStopForSpeech(heard: string, spoken: string): boolean {
+  if (!isClearSpeech(heard)) return false
+  return !isSpokenEcho(heard, spoken)
 }
 
 export type SpeechResultRow = {
