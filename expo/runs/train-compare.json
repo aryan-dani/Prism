@@ -1,0 +1,21 @@
+{
+  "question": "The remote for my Kohler smart bathroom fan takes a coin battery. What replacement battery should I buy?",
+  "threshold_to_keep_trained_model": 1.0,
+  "before": {
+    "model": "qwen2.5:14b-instruct",
+    "trained": false,
+    "score": 1.0,
+    "token_overlap": 1.0,
+    "citations_match_retrieval": true,
+    "direct_answer": "The replacement battery for your Kohler smart bathroom fan remote is a CR2032 3V lithium battery.",
+    "sources": [
+      "expo://corpus/SFCQuickStartGuide.pdf",
+      "expo://corpus/SFCInstallationInstructions.pdf"
+    ]
+  },
+  "after": null,
+  "kept_model": "qwen2.5:14b-instruct",
+  "trained_model_created": false,
+  "decision": "keep_untrained",
+  "reason": "The untrained model already scores 1.0, which is the top of the grounding scale (0.75 times token overlap plus 0.25 when citations match). A fine-tune cannot score above 1.0, so it would be discarded, and adapting the weights could drop this exact CR2032 answer or push the 16 GB card under the 3-4 GB reserve. Training was not started. qwen3.8:27b was not loaded."
+}

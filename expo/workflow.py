@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pickle
+import re
 import sys
 from pathlib import Path
 
@@ -80,6 +81,55 @@ def retrieve_manuals(question: str, *, top_k: int = 6) -> list:
     return chunks
 
 
+def _asks(question: str, pattern: str) -> bool:
+    return bool(re.search(pattern, question or "", re.IGNORECASE))
+
+
+def _refuse_cross_product(question: str, answer):
+    """Drop a copied warranty or repair that names a product the customer did not."""
+    reply = " ".join(
+        [
+            answer.direct_answer or "",
+            *[f"{fact.label} {fact.value}" for fact in answer.key_facts],
+            *(answer.steps or []),
+        ]
+    )
+    fan = _asks(question, r"bath(?:room)? fan")
+    toilet = _asks(question, r"\btoilet\b|\bnumi\b")
+    battery = _asks(question, r"remote|coin battery|button cell|\bbattery\b")
+    crossed = (
+        (re.search(r"bath(?:room)? fan", reply, re.IGNORECASE) and not fan)
+        or (re.search(r"intelligent toilet|\bnumi\b", reply, re.IGNORECASE) and not toilet)
+        or (
+            re.search(r"filter screen|flush the toilet|unplug the power", reply, re.IGNORECASE)
+            and not toilet
+        )
+        or (
+            re.search(r"\bCR\d{4}\b|coin battery|button cell", reply, re.IGNORECASE)
+            and not fan
+            and not battery
+        )
+        or (
+            re.search(r"quarter|एक-चौथाई|टाइट", reply, re.IGNORECASE)
+            and not fan
+            and not toilet
+            and not _asks(question, r"bidet")
+        )
+    )
+    if not crossed or answer.no_answer:
+        return answer
+    answer.direct_answer = (
+        "The manuals do not establish that for the product you asked about. "
+        "I will not guess a warranty or a repair. A specialist can open a ticket."
+    )
+    answer.no_answer = True
+    answer.confidence = "low"
+    answer.key_facts = []
+    answer.steps = []
+    answer.sources = []
+    return answer
+
+
 def _answer(question: str, chunks: list, model: str):
     from prism.core.answer import SYSTEM_PROMPT, CanonicalAnswer, _build_user_prompt
     from prism.core.answer_polish import polish_answer
@@ -99,6 +149,8 @@ def _answer(question: str, chunks: list, model: str):
             "Do not copy a warranty name, warranty length, part number, battery type, or troubleshooting step from a different Kohler product. If every chunk is about another product, set no_answer to true and confidence to low.",
             "Do not state whether this customer's order shipped, was delivered, or was paid. The manuals do not contain that. Set no_answer to true and confidence to low, and say a specialist can open a ticket.",
             "Do not invent where a model number is printed or a warranty length. If the matching manual does not say it, leave it out.",
+            "If you name a warranty by product (Intelligent Toilet, C3 Cleansing Seat, Bath Fan, Blade, or Numi), that product must be the one the homeowner asked about. Otherwise set no_answer to true and confidence to low.",
+            "Never answer that the Bath Fan warranty starts from the purchase date, and never give a toilet filter-screen or flush procedure, unless the customer named that product.",
         ],
     )
     client = get_ollama_client()
@@ -131,7 +183,10 @@ def _answer(question: str, chunks: list, model: str):
                 for c in chunks
                 if (c.metadata.get("source_url") or "").strip()
             }
-            return polish_answer(answer, user_query=question, allowed_source_urls=allowed or None)
+            return _refuse_cross_product(
+                question,
+                polish_answer(answer, user_query=question, allowed_source_urls=allowed or None),
+            )
         except Exception as exc:  # noqa: BLE001 — one schema repair, then fail soft
             last_error = str(exc)
             messages = [
