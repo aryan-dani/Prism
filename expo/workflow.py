@@ -85,8 +85,29 @@ def _asks(question: str, pattern: str) -> bool:
     return bool(re.search(pattern, question or "", re.IGNORECASE))
 
 
-def _refuse_cross_product(question: str, answer):
-    """Drop a copied warranty or repair that names a product the customer did not."""
+def _manual_family(filename: str) -> str | None:
+    name = (filename or "").lower()
+    if name.startswith("sfc"):
+        return "fan"
+    if "blade" in name:
+        return "bidet"
+    if "numi" in name:
+        return "toilet"
+    return None
+
+
+def _named_family(question: str) -> str | None:
+    if _asks(question, r"bath(?:room)? fan"):
+        return "fan"
+    if _asks(question, r"bidet|cleansing"):
+        return "bidet"
+    if _asks(question, r"\btoilet\b|\bnumi\b"):
+        return "toilet"
+    return None
+
+
+def _refuse_cross_product(question: str, answer, chunks: list | None = None):
+    """Drop a copied warranty, filter, cell, or procedure from another product."""
     reply = " ".join(
         [
             answer.direct_answer or "",
@@ -97,11 +118,23 @@ def _refuse_cross_product(question: str, answer):
     fan = _asks(question, r"bath(?:room)? fan")
     toilet = _asks(question, r"\btoilet\b|\bnumi\b")
     battery = _asks(question, r"remote|coin battery|button cell|\bbattery\b")
+    family = _named_family(question)
+    matched = "\n".join(
+        chunk.text or ""
+        for chunk in (chunks or [])
+        if family and _manual_family(str(chunk.metadata.get("filename") or "")) == family
+    ).lower()
+    reply_l = reply.lower()
+    borrowed = any(
+        phrase in reply_l and phrase not in matched
+        for phrase in ("filter screen", "spray wand", "bath fan", "cr2032", "6 month", "2 year", "bidet")
+    )
     crossed = (
-        (re.search(r"bath(?:room)? fan", reply, re.IGNORECASE) and not fan)
+        borrowed
+        or (re.search(r"bath(?:room)? fan", reply, re.IGNORECASE) and not fan)
         or (re.search(r"intelligent toilet|\bnumi\b", reply, re.IGNORECASE) and not toilet)
         or (
-            re.search(r"filter screen|flush the toilet|unplug the power", reply, re.IGNORECASE)
+            re.search(r"filter screen|flush the toilet|unplug the power|spray wand", reply, re.IGNORECASE)
             and not toilet
         )
         or (
@@ -116,17 +149,20 @@ def _refuse_cross_product(question: str, answer):
             and not _asks(question, r"bidet")
         )
     )
-    if not crossed or answer.no_answer:
+    if crossed:
+        answer.direct_answer = (
+            "The manuals do not establish that for the product you asked about. "
+            "I will not guess a warranty or a repair. A specialist can open a ticket."
+        )
+        answer.no_answer = True
+        answer.confidence = "low"
+        answer.key_facts = []
+        answer.steps = []
+        answer.sources = []
         return answer
-    answer.direct_answer = (
-        "The manuals do not establish that for the product you asked about. "
-        "I will not guess a warranty or a repair. A specialist can open a ticket."
-    )
-    answer.no_answer = True
-    answer.confidence = "low"
-    answer.key_facts = []
-    answer.steps = []
-    answer.sources = []
+    if answer.no_answer:
+        answer.key_facts = []
+        answer.steps = []
     return answer
 
 
@@ -151,6 +187,7 @@ def _answer(question: str, chunks: list, model: str):
             "Do not invent where a model number is printed or a warranty length. If the matching manual does not say it, leave it out.",
             "If you name a warranty by product (Intelligent Toilet, C3 Cleansing Seat, Bath Fan, Blade, or Numi), that product must be the one the homeowner asked about. Otherwise set no_answer to true and confidence to low.",
             "Never answer that the Bath Fan warranty starts from the purchase date, and never give a toilet filter-screen or flush procedure, unless the customer named that product.",
+            "Do not copy a Blade bidet filter screen, spray wand, 6-month cleaning interval, or 2-year part interval onto a toilet, and do not copy a CR2032 cell or a quarter-turn step onto a product the customer did not name.",
         ],
     )
     client = get_ollama_client()
@@ -186,6 +223,7 @@ def _answer(question: str, chunks: list, model: str):
             return _refuse_cross_product(
                 question,
                 polish_answer(answer, user_query=question, allowed_source_urls=allowed or None),
+                chunks,
             )
         except Exception as exc:  # noqa: BLE001 — one schema repair, then fail soft
             last_error = str(exc)

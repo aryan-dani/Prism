@@ -1,5 +1,5 @@
 {
-  "confidence_threshold": "medium",
+  "confidence_threshold": "none",
   "confidence_rank": {
     "none": 0,
     "low": 1,
