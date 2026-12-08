@@ -1,0 +1,137 @@
+{
+  "winner": {
+    "model": "qwen2.5:14b-instruct",
+    "vram_used_mib": 10462,
+    "vram_free_mib": 5518,
+    "context_tokens": 4096,
+    "processor": "100% GPU",
+    "why": "This is the 14B step up from qwen2.5:7b-instruct, the model the existing 12-question bench already picked for finance exactness (67%) and latency. Loaded alone on the RTX 5080 at 4096 context it uses 10462 MiB and leaves 5518 MiB free (about 5.4 GB), fully on the GPU, so the 3-4 GB reserve holds. Its support reply covered the battery, the sensor window, and the shutoff valve, offered to keep troubleshooting, and invented no model number. The closed-book check answered director approval and Net 45. At 89 tokens/s it was the fastest 14B-class run. qwen3:14b and qwen3.5:9b-q8_0 also passed and left about 5 GB free, but the recorded bench did not show Qwen3 beating Qwen2.5 on facts or finance, and the 9B Q8 is the smaller model. llama3.1 and mistral Q8 passed this one-item check, but that same recorded bench had them at 33% finance exactness. qwen3.8:27b was already loaded at 15436 MiB used and 544 MiB free with a CPU/GPU split, so it does not keep the reserve.",
+    "confirmation_completion": "Hello, I understand you're experiencing an issue with your kitchen faucet. Please start by checking the aerator at the end of the spout for any debris or blockages that might be causing the drip. If the issue persists after cleaning the aerator, please contact us for further assistance to diagnose the problem."
+  },
+  "gpu": {
+    "name": "NVIDIA GeForce RTX 5080",
+    "vram_total_mib": 16303
+  },
+  "method": "Generation checks went to the Ollama API at http://100.111.110.89:11434 with think disabled, temperature 0.2, and num_ctx 4096. VRAM is nvidia-smi while that model was the only one loaded. The existing Prism bench (qwen2.5:7b-instruct, qwen3:8b, llama3.1:8b-instruct-q4_K_M, mistral:7b-instruct) was not rerun. An earlier nvidia-smi pass caught gemma4:e2b still resident and was discarded; the figures below are model-alone.",
+  "runs": [
+    {
+      "model": "qwen3.5:9b-q8_0",
+      "kind": "latest Qwen quant that stays under the reserve",
+      "vram_used_mib": 10890,
+      "vram_free_mib": 5090,
+      "context_tokens": 4096,
+      "processor": "100% GPU",
+      "support_tokens_per_second": 86.26,
+      "support_response": "Hello, I understand you are experiencing an issue with your touchless kitchen faucet not running water. First, please check if the batteries in the sensor unit need replacing, as low power is a common cause for this problem. Next, try wiping the sensor window clean with a soft cloth to ensure no food particles or grease are blocking the infrared signal. You should also verify that the shutoff valve under your sink is fully open to allow water flow. If none of these steps restore the water, please let me know so I can continue troubleshooting with you.",
+      "exact_response": "The purchase order requires director approval and has a standard payment term of Net 45."
+    },
+    {
+      "model": "qwen3:14b",
+      "kind": "bigger-parameter variant of qwen3:8b",
+      "vram_used_mib": 10670,
+      "vram_free_mib": 5310,
+      "context_tokens": 4096,
+      "processor": "100% GPU",
+      "support_tokens_per_second": 83.64,
+      "support_response": "Thank you for reaching out. If your touchless kitchen faucet has stopped running water, please check the batteries first, as low or depleted batteries can cause the faucet to stop functioning. Next, ensure the sensor window is clean and free of debris, as dirt or buildup may prevent the sensor from detecting motion. Also, confirm that the shutoff valve under the sink is fully open. If these steps do not restore water flow, please let us know, and we'd be happy to help you troubleshoot further.",
+      "exact_response": "The purchase order needs director approval and the payment term is Net 45."
+    },
+    {
+      "model": "qwen2.5:14b-instruct",
+      "kind": "bigger-parameter variant of qwen2.5:7b-instruct",
+      "vram_used_mib": 10462,
+      "vram_free_mib": 5518,
+      "context_tokens": 4096,
+      "processor": "100% GPU",
+      "support_tokens_per_second": 89.32,
+      "support_response": "Hello and thank you for reaching out to Kohler Customer Support. I understand that your touchless kitchen faucet has stopped running water. First, please check if the battery is installed correctly and has sufficient power. Next, clean the sensor window on the faucet to ensure there's no buildup or obstruction. Additionally, please confirm that the shutoff valve under the sink is fully open. If these steps do not resolve the issue, we can continue troubleshooting together to get your faucet working again.",
+      "exact_response": "A purchase order of exactly 25000 rupees needs director approval, and the payment term is Net 45."
+    },
+    {
+      "model": "qwen2.5:7b-instruct-q8_0",
+      "kind": "higher-precision variant of qwen2.5:7b-instruct",
+      "vram_used_mib": 8948,
+      "vram_free_mib": 7032,
+      "context_tokens": 4096,
+      "processor": "100% GPU",
+      "support_tokens_per_second": 106.89,
+      "support_response": "Thank you for reaching out to us. It sounds like you're experiencing an issue with your touchless kitchen faucet. First, please check the battery to ensure it is properly installed and has sufficient power. Next, clean the sensor window to remove any debris or mineral buildup that might be interfering with the sensor's function. Additionally, make sure the shutoff valve under the sink is fully open. If these steps do not resolve the issue, please feel free to contact us for further assistance. We're here to help!",
+      "exact_response": "Director approval is needed, and the payment term is Net 45."
+    },
+    {
+      "model": "qwen3:8b-q8_0",
+      "kind": "higher-precision variant of qwen3:8b",
+      "vram_used_mib": 9948,
+      "vram_free_mib": 6032,
+      "context_tokens": 4096,
+      "processor": "100% GPU",
+      "support_tokens_per_second": 91.12,
+      "support_response": "Thank you for reaching out. If your touchless kitchen faucet has stopped running water, please check the batteries first, as low power can cause the sensor to malfunction. Also, make sure the sensor window is clean and free of any debris or water spots. Additionally, confirm that the shutoff valve under the sink is fully open. If these steps do not resolve the issue, we'd be happy to help further with additional troubleshooting steps. Let us know how you'd like to proceed.",
+      "exact_response": "The purchase order is approved by the director and follows a Net 45 payment term."
+    },
+    {
+      "model": "llama3.1:8b-instruct-q8_0",
+      "kind": "higher-precision variant of llama3.1:8b-instruct-q4_K_M",
+      "vram_used_mib": 9652,
+      "vram_free_mib": 6328,
+      "context_tokens": 4096,
+      "processor": "100% GPU",
+      "support_tokens_per_second": 99.54,
+      "support_response": "Thank you for reaching out to Kohler customer support. I'd be happy to help you troubleshoot the issue with your touchless kitchen faucet. First, could you please check the battery level in the faucet's control box to ensure it's not the cause of the problem? Additionally, make sure the sensor window is clean and free of debris, as this can affect the faucet's ability to detect hands. Also, please confirm that the shutoff valve under the sink is fully open. If you've checked these and the issue persists, I'd be happy to continue troubleshooting with you to get your faucet up and running again.",
+      "exact_response": "The director approves it, and the payment term is Net 45."
+    },
+    {
+      "model": "mistral:7b-instruct-q8_0",
+      "kind": "higher-precision variant of mistral:7b-instruct",
+      "vram_used_mib": 9252,
+      "vram_free_mib": 6728,
+      "context_tokens": 4096,
+      "processor": "100% GPU",
+      "support_tokens_per_second": 105.79,
+      "support_response": "Dear Customer, Thank you for reaching out to us. We're sorry to hear that your touchless kitchen faucet has stopped running water. Before we begin troubleshooting, please check the battery to ensure it is properly seated and charged. Additionally, please clean the sensor window to remove any debris or buildup that may be interfering with the faucet's operation. If these steps do not restore flow, please confirm that the shutoff valve under the sink is open. If the valve is closed, it may be preventing water from reaching the faucet. If none of these steps resolve the issue, please let us know and we will be happy to continue troubleshooting.",
+      "exact_response": "Purchase orders of 25000 rupees need director approval, and the standard payment term is Net 45."
+    }
+  ],
+  "not_run": [
+    {
+      "model": "qwen3.8:27b",
+      "reason": "Already on the machine. nvidia-smi while it was loaded: 15436 MiB used, 544 MiB free, 23% CPU / 77% GPU. Does not leave 3-4 GB free, so it was unloaded and not scored."
+    },
+    {
+      "model": "qwen2.5:14b-instruct-q6_K",
+      "reason": "Published size 12 GB. Not pulled; weights plus context would not leave 3-4 GB free."
+    },
+    {
+      "model": "qwen2.5:14b-instruct-q8_0",
+      "reason": "Published size 16 GB. Not pulled."
+    },
+    {
+      "model": "qwen2.5:7b-instruct-fp16",
+      "reason": "Published size 15 GB. Not pulled."
+    },
+    {
+      "model": "llama3.1:8b-instruct-fp16",
+      "reason": "Published size 16 GB. Not pulled. llama3.1:70b starts at 26 GB."
+    },
+    {
+      "model": "qwen3:30b-a3b",
+      "reason": "Published size 19 GB. Not pulled. qwen3:32b is larger."
+    },
+    {
+      "model": "qwen3.6:27b",
+      "reason": "Published size 18 GB. Not pulled."
+    },
+    {
+      "model": "qwen3.8 official tags other than the 17 GB copy already present",
+      "reason": "Library tags are 18 GB and up. Not pulled."
+    },
+    {
+      "model": "qwen4:35b-a3b",
+      "reason": "Published size 36 GB. Not pulled."
+    },
+    {
+      "model": "qwen3.8-flash-next",
+      "reason": "Smallest tag is 105 GB. Not pulled."
+    }
+  ]
+}
