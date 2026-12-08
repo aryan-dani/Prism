@@ -1,0 +1,8 @@
+{
+  "id": "expo",
+  "name": "Prism Expo",
+  "role": "customer support",
+  "model": "qwen2.5:14b-instruct",
+  "corpus": "corpus",
+  "answers_from": "manuals"
+}

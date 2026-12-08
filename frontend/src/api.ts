@@ -406,3 +406,143 @@ export function renameSavedPrompt(id: string, title: string) {
 export function deleteSavedPrompt(id: string) {
   return request<{ ok: boolean }>(`/api/prompts/${id}`, { method: 'DELETE' })
 }
+
+/** Expo API. Vite proxies `/expo-api` here in dev so the browser stays same-origin. */
+export const EXPO_API_ORIGIN = 'http://127.0.0.1:8095'
+
+/** Remote Ollama the Expo API should load for the chosen product. */
+export const OLLAMA_WARM_HOST = 'http://100.111.110.89:11434'
+
+export async function warmProduct(product: 'mayhem' | 'expo'): Promise<string | null> {
+  const path = '/warm'
+  const url = import.meta.env.DEV ? `/expo-api${path}` : `${EXPO_API_ORIGIN}${path}`
+  let res: Response
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ product, ollama_host: OLLAMA_WARM_HOST }),
+      signal: AbortSignal.timeout(90_000),
+    })
+  } catch {
+    throw new Error('Expo API did not answer, so the model was not warmed.')
+  }
+  if (!res.ok) {
+    const text = (await res.text()).trim().slice(0, 180)
+    throw new Error(text || `Expo warm failed (${res.status})`)
+  }
+  try {
+    const data = (await res.json()) as { model?: string; vram_free_gb?: number | null }
+    if (typeof data.vram_free_gb === 'number') {
+      return `${data.model ?? 'model'} warm · ${data.vram_free_gb} GB free`
+    }
+    return data.model ? `${data.model} warm` : null
+  } catch {
+    return null
+  }
+}
+
+function expoUrl(path: string): string {
+  return import.meta.env.DEV ? `/expo-api${path}` : `${EXPO_API_ORIGIN}${path}`
+}
+
+async function expoError(res: Response, fallback: string): Promise<string> {
+  const text = (await res.text()).trim()
+  try {
+    const data = JSON.parse(text) as { detail?: unknown }
+    if (typeof data.detail === 'string' && data.detail.trim()) return data.detail.trim()
+  } catch {
+    /* body was not JSON */
+  }
+  return text.slice(0, 180) || fallback
+}
+
+async function expoFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  let res: Response
+  try {
+    res = await fetch(expoUrl(path), {
+      ...init,
+      cache: 'no-store',
+      headers: {
+        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(init?.headers ?? {}),
+      },
+      signal: init?.signal ?? AbortSignal.timeout(180_000),
+    })
+  } catch {
+    throw new Error('Expo desk did not answer.')
+  }
+  if (!res.ok) throw new Error(await expoError(res, `Expo request failed (${res.status})`))
+  return res.json() as Promise<T>
+}
+
+export type ExpoConfig = {
+  confidence_threshold: string
+  confidence_rank: Record<string, number>
+  source: string
+}
+
+export type ExpoSource = { title: string; source_url: string }
+
+export type ExpoTurn = {
+  id: string
+  role: 'user' | 'support'
+  text: string
+  at: string
+  sources?: ExpoSource[]
+  confidence?: string | null
+  no_answer?: boolean
+  offer_ticket?: boolean
+  used_manuals?: boolean
+  cached?: boolean
+  cache_hits?: number
+  ingested?: boolean
+  ticket_id?: string | null
+}
+
+export type ExpoCase = {
+  id: string
+  title: string
+  created_at: string
+  updated_at: string
+  pending: boolean
+  revision: number
+  status: 'thinking' | 'open' | 'answered' | 'offer' | 'ticket' | string
+  preview: string
+  turns?: ExpoTurn[]
+}
+
+export function getExpoConfig() {
+  return expoFetch<ExpoConfig>('/config')
+}
+
+export function listExpoCases() {
+  return expoFetch<{ conversations: ExpoCase[] }>('/conversations')
+}
+
+export function createExpoCase() {
+  return expoFetch<ExpoCase>('/conversations', { method: 'POST' })
+}
+
+export function getExpoCase(id: string) {
+  return expoFetch<ExpoCase>(`/conversations/${id}`)
+}
+
+export function askExpoCase(id: string, message: string) {
+  return expoFetch<{
+    conversation: ExpoCase
+    turn: ExpoTurn
+    model?: string | null
+    confidence_threshold: string
+  }>(`/conversations/${id}/ask`, {
+    method: 'POST',
+    body: JSON.stringify({ message }),
+  })
+}
+
+export function raiseExpoTicket(conversationId: string, turnId: string) {
+  return expoFetch<{ ticket_id: string; conversation: ExpoCase }>('/tickets', {
+    method: 'POST',
+    body: JSON.stringify({ conversation_id: conversationId, turn_id: turnId }),
+  })
+}

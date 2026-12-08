@@ -33,6 +33,8 @@ type Suggestion = { text: string; domain: string }
 type Props = {
   messages: Message[]
   emptySuggestions: Suggestion[]
+  emptyTitle?: string
+  emptyBody?: string
   copiedId: string | null
   speakingId: string | null
   showAllSources: Record<string, boolean>
@@ -48,6 +50,8 @@ type Props = {
 export default function MessageList({
   messages,
   emptySuggestions,
+  emptyTitle = 'One query, any format',
+  emptyBody = 'Ask across five domains, or drop a file. Same answer as prose, JSON, XML, Excel, or email.',
   copiedId,
   speakingId,
   showAllSources,
@@ -69,10 +73,8 @@ export default function MessageList({
     <section className="messages">
       {messages.length === 0 ? (
         <div className="empty">
-          <h2>One query, any format</h2>
-          <p>
-            Ask across five domains, or drop a file. Same answer as prose, JSON, XML, Excel, or email.
-          </p>
+          <h2>{emptyTitle}</h2>
+          <p>{emptyBody}</p>
           <div className="suggestions">
             {emptySuggestions.map((s) => (
               <button key={s.text} type="button" className="suggestion" onClick={() => onSendSuggestion(s.text)}>

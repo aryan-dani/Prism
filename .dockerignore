@@ -1,0 +1,14 @@
+.git
+**/.venv
+**/node_modules
+**/__pycache__
+**/*.pyc
+backend/data/chroma
+backend/data/uploads
+backend/data/raw
+backend/data/sessions.db
+backend/data/sessions.db-*
+backend/eval
+expo/index
+frontend/dist
+*.md

@@ -92,8 +92,18 @@ class RetrievedChunk:
 
 
 class PrismStore:
-    def __init__(self, persist_dir: Path = CHROMA_DIR, collection_name: str = CHROMA_COLLECTION):
+    def __init__(
+        self,
+        persist_dir: Path = CHROMA_DIR,
+        collection_name: str = CHROMA_COLLECTION,
+        bm25_path: Path | None = None,
+    ):
+        persist_dir = Path(persist_dir)
         persist_dir.mkdir(parents=True, exist_ok=True)
+        self._collection_name = collection_name
+        # Default sidecar stays beside this store's Chroma dir, which for the
+        # Mayhem singleton is still CHROMA_DIR/bm25_index.pkl (BM25_PATH).
+        self._bm25_path = Path(bm25_path) if bm25_path is not None else persist_dir / "bm25_index.pkl"
         self._client = chromadb.PersistentClient(path=str(persist_dir))
         self._collection = self._client.get_or_create_collection(
             name=collection_name, metadata={"hnsw:space": "cosine"}
@@ -114,7 +124,7 @@ class PrismStore:
         except Exception:
             pass
         self._collection = self._client.get_or_create_collection(
-            name=CHROMA_COLLECTION, metadata={"hnsw:space": "cosine"}
+            name=self._collection_name, metadata={"hnsw:space": "cosine"}
         )
 
         ids, texts, metadatas = [], [], []
@@ -143,8 +153,8 @@ class PrismStore:
         return len(ids)
 
     def _save_bm25(self) -> None:
-        BM25_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with BM25_PATH.open("wb") as f:
+        self._bm25_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._bm25_path.open("wb") as f:
             pickle.dump(
                 {
                     "ids": self._bm25_ids,
@@ -155,9 +165,9 @@ class PrismStore:
             )
 
     def _load_bm25(self) -> None:
-        if not BM25_PATH.exists():
+        if not self._bm25_path.exists():
             return
-        with BM25_PATH.open("rb") as f:
+        with self._bm25_path.open("rb") as f:
             data = pickle.load(f)
         self._bm25_ids = data["ids"]
         self._bm25_docs = data["docs"]

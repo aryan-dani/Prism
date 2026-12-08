@@ -1,0 +1,188 @@
+"""Expo API on http://127.0.0.1:8095.
+
+POST /warm uses expo/warmup.py so one showfloor model stays resident.
+POST /conversations/{id}/ask answers from the Expo manual index, caches
+repeat questions, and files the exchange in the Expo live index only.
+Mayhem chat stays on mayhem.api.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+EXPO_ROOT = Path(__file__).resolve().parent
+ROOT = EXPO_ROOT.parent
+for _entry in (str(ROOT), str(ROOT / "backend")):
+    if _entry not in sys.path:
+        sys.path.insert(0, _entry)
+
+from expo.desk import (  # noqa: E402
+    DeskError,
+    ask_in_conversation,
+    create_conversation,
+    get_config,
+    get_conversation,
+    list_conversations,
+    live_count,
+    open_ticket,
+)
+from expo.warmup import WarmError, warm  # noqa: E402
+from prism.core.ollama_client import SHOWFLOOR_OLLAMA_HOST, use_ollama_host  # noqa: E402
+
+app = FastAPI(title="Prism Expo", version="0.1.0")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+        "http://127.0.0.1:8080",
+        "http://localhost:8080",
+    ],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def _no_store(request, call_next):
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+class WarmRequest(BaseModel):
+    product: str
+    ollama_host: str = Field(default=SHOWFLOOR_OLLAMA_HOST)
+
+
+class AskRequest(BaseModel):
+    message: str
+    conversation_id: str | None = None
+
+
+class TicketRequest(BaseModel):
+    conversation_id: str
+    turn_id: str | None = None
+
+
+def _free_gb(vram_bytes: int) -> float | None:
+    if vram_bytes <= 0:
+        return None
+    return round((16 * 1024**3 - vram_bytes) / (1024**3), 2)
+
+
+@app.get("/health")
+def health():
+    manifest_path = EXPO_ROOT / "index" / "manifest.json"
+    manifest = {}
+    if manifest_path.is_file():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    config: dict = {}
+    try:
+        config = get_config()
+    except DeskError as exc:
+        config = {"error": exc.message}
+    return {
+        "product": "expo",
+        "status": "ok" if manifest else "degraded",
+        **manifest,
+        "confidence_threshold": config.get("confidence_threshold"),
+        "live_conversations": live_count(),
+    }
+
+
+def _desk_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, DeskError):
+        return HTTPException(exc.status, exc.message)
+    if isinstance(exc, WarmError):
+        return HTTPException(exc.status, exc.message)
+    if isinstance(exc, ValueError):
+        return HTTPException(400, str(exc))
+    raise exc
+
+
+@app.get("/config")
+def config():
+    try:
+        return get_config()
+    except DeskError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+
+
+@app.get("/conversations")
+def conversations():
+    return list_conversations()
+
+
+@app.post("/conversations")
+def new_conversation():
+    return create_conversation()
+
+
+@app.get("/conversations/{conversation_id}")
+def conversation(conversation_id: str):
+    try:
+        return get_conversation(conversation_id)
+    except DeskError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+
+
+@app.post("/conversations/{conversation_id}/ask")
+def conversation_ask(conversation_id: str, body: AskRequest):
+    try:
+        return ask_in_conversation(conversation_id, body.message)
+    except Exception as exc:
+        raise _desk_error(exc) from exc
+
+
+@app.post("/tickets")
+def tickets(body: TicketRequest):
+    try:
+        return open_ticket(body.conversation_id, body.turn_id)
+    except DeskError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+
+
+@app.post("/warm")
+def warm_product(body: WarmRequest):
+    host = (body.ollama_host or SHOWFLOOR_OLLAMA_HOST).rstrip("/")
+    try:
+        report = warm(body.product, host)
+    except WarmError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+    if body.product == "expo":
+        use_ollama_host(host)
+    return {**report, "host": host, "vram_free_gb": _free_gb(int(report.get("vram_bytes") or 0))}
+
+
+@app.post("/ask")
+def ask(body: AskRequest):
+    """One-shot ask. The desk UI uses /conversations/{id}/ask so the reply stays on that case."""
+    try:
+        conversation_id = body.conversation_id or create_conversation()["id"]
+        result = ask_in_conversation(conversation_id, body.message)
+    except Exception as exc:
+        raise _desk_error(exc) from exc
+    turn = result["turn"]
+    return {
+        "reply": turn["text"],
+        "sources": turn.get("sources") or [],
+        "used_manuals": bool(turn.get("used_manuals")),
+        "no_answer": bool(turn.get("no_answer")),
+        "confidence": turn.get("confidence"),
+        "offer_ticket": bool(turn.get("offer_ticket")),
+        "cached": bool(turn.get("cached")),
+        "conversation_id": conversation_id,
+        "model": result.get("model"),
+    }
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=8095)

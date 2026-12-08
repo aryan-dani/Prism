@@ -1,0 +1,21 @@
+{
+  "conversation_id": "Unique synthetic conversation identifier",
+  "source": "Always synthetic",
+  "brand": "KOHLER",
+  "market": "Synthetic market context",
+  "language": "en, hi, or mixed",
+  "product_category": "Normalized product family key",
+  "product_name": "Generic product family label; not a verified model",
+  "primary_category": "warranty, troubleshooting, order_status, delivery_status, returns_damage, parts_registration",
+  "intent": "Fine-grained intent label",
+  "sentiment": "Synthetic sentiment label",
+  "priority": "low, normal, high",
+  "case_status": "open, awaiting_customer, awaiting_seller, resolved, escalated",
+  "escalation_recommended": "Synthetic boolean label",
+  "pii_present": "Always false",
+  "turn_count": "Number of messages in conversation",
+  "conversation": "Array of {turn_id, speaker, text}",
+  "agent_summary": "Synthetic summary",
+  "resolution": "Synthetic resolution label",
+  "safety_note": "Reminder that scenario content is not authoritative"
+}

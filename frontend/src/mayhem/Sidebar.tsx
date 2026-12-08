@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import type { AuthUser, Health, SavedPrompt, SessionSummary } from './api'
+import type { AuthUser, Health, SavedPrompt, SessionSummary } from '../api'
 import { displayTitle, domainLabel } from './chatUtils'
 
 function DomainPip({ domain }: { domain?: string | null }) {
@@ -19,6 +19,8 @@ type Props = {
   activeId: string | null
   savedPrompts: SavedPrompt[]
   shortcutMod: string
+  productLine?: string
+  warmNote?: string | null
   onHome?: () => void
   onLogout?: () => void
   onNewChat: () => void
@@ -41,6 +43,8 @@ export default function Sidebar({
   activeId,
   savedPrompts,
   shortcutMod,
+  productLine,
+  warmNote,
   onHome,
   onLogout,
   onNewChat,
@@ -74,9 +78,10 @@ export default function Sidebar({
   return (
     <aside className="sidebar">
       <div className="brand">
-        <button type="button" className="brand-home" onClick={onHome} title="Back to overview">
+        <button type="button" className="brand-home" onClick={onHome} title="Choose a product">
           <div className="brand-mark">Prism</div>
-          <div className="brand-sub">Local enterprise knowledge · Ollama</div>
+          <div className="brand-sub">{productLine ?? 'Local enterprise knowledge · Ollama'}</div>
+          {warmNote && <div className="brand-sub">{warmNote}</div>}
         </button>
         <div className="user-chip">
           <span className="role-badge">

@@ -15,13 +15,14 @@ ENV UV_COMPILE_BYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     OLLAMA_HOST=http://host.docker.internal:11434
 
-COPY pyproject.toml uv.lock ./
+COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --frozen --no-dev
 
-COPY prism ./prism
-COPY data/processed ./data/processed
-COPY data/synthetic ./data/synthetic
-COPY docker_entrypoint.py ./docker_entrypoint.py
+COPY backend/prism ./prism
+COPY mayhem ./mayhem
+COPY backend/data/processed ./data/processed
+COPY backend/data/synthetic ./data/synthetic
+COPY backend/docker_entrypoint.py ./docker_entrypoint.py
 
 EXPOSE 8000
 

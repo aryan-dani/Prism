@@ -1,0 +1,242 @@
+"""One simulated homeowner turn against Expo's own index and Ollama."""
+
+from __future__ import annotations
+
+import json
+import os
+import pickle
+import sys
+from pathlib import Path
+
+EXPO_ROOT = Path(__file__).resolve().parent
+BACKEND = EXPO_ROOT.parent / "backend"
+INDEX = EXPO_ROOT / "index" / "bm25.pkl"
+HOST = "http://100.111.110.89:11434"
+MODEL = "gemma4:e2b"
+QUESTION = (
+    "The remote for my Kohler smart bathroom fan takes a coin battery. "
+    "What replacement battery should I buy?"
+)
+
+_STOP = {
+    "about",
+    "after",
+    "battery",
+    "before",
+    "buy",
+    "coin",
+    "does",
+    "from",
+    "have",
+    "kohler",
+    "need",
+    "remote",
+    "replacement",
+    "should",
+    "smart",
+    "takes",
+    "that",
+    "this",
+    "what",
+    "which",
+    "with",
+    "your",
+}
+
+
+def _boot() -> None:
+    os.environ["OLLAMA_HOST"] = HOST
+    os.environ["PRISM_GEN_MODEL"] = MODEL
+    os.environ["PRISM_OLLAMA_KEEP_ALIVE"] = "25m"
+    sys.path.insert(0, str(BACKEND))
+
+
+def retrieve_manuals(question: str, *, top_k: int = 6) -> list:
+    from prism.core.store import RetrievedChunk, tokenize
+
+    with INDEX.open("rb") as handle:
+        data = pickle.load(handle)
+    bm25 = data["bm25"]
+    scores = bm25.get_scores(tokenize(question))
+    ranked = sorted(range(len(scores)), key=lambda i: -float(scores[i]))
+    chunks = []
+    for index in ranked:
+        meta = data["metadatas"][index]
+        if int(meta.get("source_priority") or 0) < 100:
+            continue
+        if float(scores[index]) <= 0:
+            continue
+        chunks.append(
+            RetrievedChunk(
+                id=data["ids"][index],
+                text=data["docs"][index],
+                metadata=meta,
+                sparse_rank=len(chunks),
+                fused_score=float(scores[index]),
+            )
+        )
+        if len(chunks) >= top_k:
+            break
+    return chunks
+
+
+def _answer(question: str, chunks: list, model: str):
+    from prism.core.answer import SYSTEM_PROMPT, CanonicalAnswer, _build_user_prompt
+    from prism.core.answer_polish import polish_answer
+    from prism.core.ollama_client import get_ollama_client, keep_alive_value
+
+    if not chunks:
+        from prism.core.answer import no_context_answer
+
+        return no_context_answer(question, "customer_support")
+
+    user_prompt = _build_user_prompt(question, "customer_support", chunks)
+    client = get_ollama_client()
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": user_prompt},
+    ]
+    options = {"temperature": 0.1, "num_predict": 700, "num_ctx": 8192}
+    last_error = "unknown"
+    for attempt in range(2):
+        resp = client.chat(
+            model=model,
+            messages=messages,
+            format="json",
+            think=False,
+            options=options,
+            keep_alive=keep_alive_value(),
+        )
+        raw = resp["message"]["content"]
+        try:
+            data = json.loads(raw)
+            data.setdefault("query", question)
+            data.setdefault("domain", "customer_support")
+            for field in ("key_facts", "steps", "caveats", "sources"):
+                if data.get(field) is None:
+                    data[field] = []
+            answer = CanonicalAnswer.model_validate(data)
+            allowed = {
+                (c.metadata.get("source_url") or "").strip()
+                for c in chunks
+                if (c.metadata.get("source_url") or "").strip()
+            }
+            return polish_answer(answer, user_query=question, allowed_source_urls=allowed or None)
+        except Exception as exc:  # noqa: BLE001 — one schema repair, then fail soft
+            last_error = str(exc)
+            messages = [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {
+                    "role": "user",
+                    "content": user_prompt
+                    + f"\n\nPrevious output was invalid ({exc}). Return only valid JSON.",
+                },
+            ]
+    return CanonicalAnswer(
+        query=question,
+        domain="customer_support",
+        direct_answer="I wasn't able to produce a well-formed answer for this query. Please rephrase or try again.",
+        confidence="none",
+        no_answer=True,
+        caveats=[last_error[:240]],
+    )
+
+
+def _score(answer, chunks: list) -> dict:
+    import re
+
+    blob = "\n".join(chunk.text.lower() for chunk in chunks)
+    words = [
+        word
+        for word in re.findall(r"[a-z0-9]{4,}", answer.direct_answer.lower())
+        if word not in _STOP
+    ]
+    overlap = (sum(1 for word in words if word in blob) / len(words)) if words else 0.0
+    urls = {(chunk.metadata.get("source_url") or "") for chunk in chunks}
+    cited = [src for src in answer.sources if src]
+    cites_ok = bool(cited) and all(src in urls for src in cited)
+    used = (not answer.no_answer) and overlap >= 0.35 and "2032" in blob and "2032" in answer.direct_answer.lower()
+    # "2032" may live in key facts rather than the prose sentence.
+    fact_text = " ".join(f"{fact.label} {fact.value}" for fact in answer.key_facts).lower()
+    if not used and (not answer.no_answer) and overlap >= 0.35 and "2032" in blob and "2032" in fact_text:
+        used = True
+    score = round((0.75 * overlap) + (0.25 if cites_ok else 0.0), 3)
+    if used:
+        score = max(score, 0.75)
+    note = (
+        "The answer names the CR2032 cell from the smart-fan manual."
+        if used
+        else "The answer did not clearly use the manual passage that was retrieved."
+    )
+    return {
+        "score": score,
+        "used_corpus": used,
+        "token_overlap": round(overlap, 3),
+        "citations_match_retrieval": cites_ok,
+        "note": note,
+    }
+
+
+def transcript_path() -> Path:
+    # expo/bench is the GPU worker's directory. The transcript stays in runs.
+    dest = EXPO_ROOT / "runs"
+    dest.mkdir(parents=True, exist_ok=True)
+    return dest / "workflow.json"
+
+
+def main() -> None:
+    _boot()
+    from prism.core.renderers.prose import render
+
+    # Read the model the warm API would load, without editing bench.
+    sys.path.insert(0, str(EXPO_ROOT))
+    from warmup import model_for
+
+    from prism.ingest.chunk import count_tokens
+
+    model = model_for("expo", HOST)
+    chunks = []
+    budget = 2800
+    for chunk in retrieve_manuals(QUESTION):
+        cost = count_tokens(chunk.text)
+        if chunks and cost > budget:
+            break
+        chunks.append(chunk)
+        budget -= cost
+        if budget < 400:
+            break
+    answer = _answer(QUESTION, chunks, model)
+    grounding = _score(answer, chunks)
+    payload = {
+        "product": "Prism Expo",
+        "engine": "Prism",
+        "persona": "homeowner",
+        "question": QUESTION,
+        "ollama_host": HOST,
+        "model": model,
+        "retrieval": {
+            "method": "bm25-manuals",
+            "embed": "skipped: this Ollama does not serve embeddings",
+            "chunks": [
+                {
+                    "id": chunk.id,
+                    "title": chunk.metadata.get("title"),
+                    "source_url": chunk.metadata.get("source_url"),
+                    "score": chunk.fused_score,
+                    "excerpt": chunk.text[:500],
+                }
+                for chunk in chunks
+            ],
+        },
+        "answer": answer.model_dump(),
+        "prose": render(answer),
+        "grounding": grounding,
+    }
+    path = transcript_path()
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print(path, flush=True)
+    print(grounding, flush=True)
+
+
+if __name__ == "__main__":
+    main()

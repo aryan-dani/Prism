@@ -1,0 +1,6 @@
+{
+  "id": "mayhem",
+  "name": "Prism Mayhem",
+  "role": "universal RAG agent",
+  "model": "qwen2.5:7b-instruct"
+}

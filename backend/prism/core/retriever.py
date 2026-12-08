@@ -97,9 +97,15 @@ def retrieve(
     domain: str | None = None,
     top_k: int = RETRIEVAL_TOP_K,
     candidate_k: int = RETRIEVAL_CANDIDATE_K,
+    store=None,
 ) -> RetrievalResult:
+    """Hybrid retrieve. `store` defaults to the Mayhem knowledge base.
+
+    Another product (Expo) passes its own PrismStore so it calls this engine
+    instead of opening a second copy of the retriever.
+    """
     role = normalize_role(role)
-    store = get_store()
+    store = store or get_store()
     query_embedding = embed_one(query)
 
     where = chroma_where(role=role, domain=domain)
@@ -136,11 +142,11 @@ def retrieve(
     )
 
 
-_acl_id_cache: dict[tuple[str, str | None], set[str]] = {}
+_acl_id_cache: dict[tuple, set[str]] = {}
 
 
 def _acl_ids(store, *, role: str, domain: str | None) -> set[str]:
-    key = (role, domain)
+    key = (id(store), role, domain)
     if key in _acl_id_cache:
         return _acl_id_cache[key]
     where = chroma_where(role=role, domain=domain)

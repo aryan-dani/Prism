@@ -18,21 +18,41 @@ from __future__ import annotations
 import ollama
 
 from prism.core.config import (
-    OLLAMA_HOST,
     OLLAMA_KEEP_ALIVE,
-    OLLAMA_REQUEST_TIMEOUT_S,
     OLLAMA_TITLE_KEEP_ALIVE,
     TITLE_MODEL,
 )
 
 _client: ollama.Client | None = None
+_client_host: str | None = None
+
+# Showfloor GPU. Product select warms one model here and keeps 3–4 GB free.
+SHOWFLOOR_OLLAMA_HOST = "http://100.111.110.89:11434"
+VRAM_TOTAL_BYTES = 16 * 1024**3
+VRAM_FREE_MIN_BYTES = 3 * 1024**3
 
 
 def get_ollama_client() -> ollama.Client:
-    global _client
-    if _client is None:
-        _client = ollama.Client(host=OLLAMA_HOST, timeout=OLLAMA_REQUEST_TIMEOUT_S)
+    global _client, _client_host
+    from prism.core import config
+
+    host = config.OLLAMA_HOST
+    if _client is None or _client_host != host:
+        _client = ollama.Client(host=host, timeout=config.OLLAMA_REQUEST_TIMEOUT_S)
+        _client_host = host
     return _client
+
+
+def use_ollama_host(host: str) -> str:
+    """Point later engine calls (embed, generate) at `host` and drop the cached client."""
+    from prism.core import config
+
+    host = host.rstrip("/")
+    config.OLLAMA_HOST = host
+    global _client, _client_host
+    _client = None
+    _client_host = None
+    return host
 
 
 def _parse_keep_alive(raw: str) -> str | int:
@@ -77,3 +97,80 @@ def warm_models(models: list[str]) -> None:
                 client.embeddings(model=name, prompt="ok", keep_alive=ka)
             except Exception:
                 pass
+
+
+def _same_model(left: str, right: str) -> bool:
+    def base(name: str) -> str:
+        name = (name or "").strip()
+        return name[:-7] if name.endswith(":latest") else name
+
+    return base(left) == base(right)
+
+
+def warm_product_model(model: str, *, host: str, keep_alive: str = "25m") -> dict:
+    """Load one model on `host` and unload every other resident model.
+
+    The showfloor card has 16 GB. This refuses to leave a model resident when
+    that would leave under 3 GB free. A smaller model simply leaves more free;
+    a second model is not loaded to fill the gap.
+    """
+    import httpx
+
+    host = host.rstrip("/")
+    loaded_name = model
+    with httpx.Client(base_url=host, timeout=httpx.Timeout(50.0, connect=5.0)) as http:
+        try:
+            running = http.get("/api/ps").json().get("models") or []
+        except Exception as exc:
+            raise RuntimeError(f"Ollama at {host} did not answer: {exc}") from exc
+
+        for item in running:
+            name = item.get("name") or item.get("model") or ""
+            if name and not _same_model(name, model):
+                http.post("/api/generate", json={"model": name, "keep_alive": 0, "prompt": " "})
+
+        gen = http.post(
+            "/api/generate",
+            json={
+                "model": model,
+                "prompt": "ok",
+                "stream": False,
+                "keep_alive": keep_alive,
+                "options": {"temperature": 0, "num_predict": 1, "num_ctx": 4096},
+            },
+        )
+        if gen.status_code >= 400:
+            detail = gen.text.strip()[:300]
+            raise RuntimeError(detail or f"Ollama refused to load {model} ({gen.status_code})")
+
+        ps = http.get("/api/ps").json().get("models") or []
+
+    resident = []
+    vram = 0
+    for item in ps:
+        name = item.get("name") or item.get("model") or ""
+        size = int(item.get("size_vram") or 0)
+        resident.append({"name": name, "size_vram": size})
+        vram += size
+        if _same_model(name, model):
+            loaded_name = name
+
+    free = VRAM_TOTAL_BYTES - vram if vram else None
+    if free is not None and free < VRAM_FREE_MIN_BYTES:
+        with httpx.Client(base_url=host, timeout=20.0) as http:
+            http.post("/api/generate", json={"model": loaded_name, "keep_alive": 0, "prompt": " "})
+        free_gb = free / (1024**3)
+        raise RuntimeError(
+            f"{model} left only {free_gb:.1f} GB free on the 16 GB card. "
+            "Need at least 3 GB free, so it was unloaded."
+        )
+
+    return {
+        "model": loaded_name,
+        "host": host,
+        "resident": resident,
+        "vram_bytes": vram,
+        "vram_free_bytes": free,
+        "vram_free_gb": None if free is None else round(free / (1024**3), 2),
+        "headroom_ok": free is None or free >= VRAM_FREE_MIN_BYTES,
+    }

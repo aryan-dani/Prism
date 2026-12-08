@@ -1,5 +1,5 @@
 import type { RefObject } from 'react'
-import type { UploadedDoc } from './api'
+import type { UploadedDoc } from '../api'
 import { formatBytes } from './chatUtils'
 
 const FORMATS = [

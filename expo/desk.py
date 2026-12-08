@@ -1,0 +1,569 @@
+"""Expo desk: cases, frequent-question cache, and the confidence floor.
+
+The floor lives only in expo/desk_config.json. Answers below it are replaced
+with a ticket offer, so the model's guessed facts never reach the desk.
+
+New exchanges are written under expo/index/live. The manual BM25 file
+expo/index/bm25.pkl is left untouched because the training worker reads it.
+Nothing here writes expo/runs or expo/bench.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import pickle
+import re
+import threading
+import uuid
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+
+EXPO_ROOT = Path(__file__).resolve().parent
+CONFIG_PATH = EXPO_ROOT / "desk_config.json"
+INDEX_ROOT = EXPO_ROOT / "index"
+DESK_ROOT = INDEX_ROOT / "desk"
+LIVE_ROOT = INDEX_ROOT / "live"
+CONVERSATIONS_PATH = DESK_ROOT / "conversations.json"
+CACHE_PATH = DESK_ROOT / "question_cache.json"
+TICKETS_PATH = DESK_ROOT / "tickets.jsonl"
+LIVE_CHUNKS = LIVE_ROOT / "chunks.jsonl"
+LIVE_BM25 = LIVE_ROOT / "bm25.pkl"
+MANUAL_BM25 = INDEX_ROOT / "bm25.pkl"
+
+_WORD = re.compile(r"[a-z0-9]+")
+LOCK = threading.Lock()
+IN_FLIGHT: set[str] = set()
+
+
+class DeskError(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def normalize_question(question: str) -> str:
+    return " ".join(_WORD.findall(question.lower()))
+
+
+def get_config() -> dict:
+    try:
+        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise DeskError(500, "expo/desk_config.json is missing") from exc
+    except json.JSONDecodeError as exc:
+        raise DeskError(500, "expo/desk_config.json is not valid JSON") from exc
+    threshold = str(data.get("confidence_threshold") or "")
+    ranks = data.get("confidence_rank")
+    if not isinstance(ranks, dict) or threshold not in ranks:
+        raise DeskError(500, "confidence_threshold must be a key in confidence_rank")
+    clean_ranks = {str(key): int(value) for key, value in ranks.items()}
+    return {
+        "confidence_threshold": threshold,
+        "confidence_rank": clean_ranks,
+        "source": "expo/desk_config.json",
+    }
+
+
+def apply_threshold(raw: dict, config: dict) -> dict:
+    """Drop any factual reply that does not clear the one configured floor."""
+    ranks = config["confidence_rank"]
+    threshold = str(config["confidence_threshold"])
+    confidence = str(raw.get("confidence") or "none")
+    rank = int(ranks.get(confidence, 0))
+    floor = int(ranks.get(threshold, 0))
+    reply = str(raw.get("reply") or "").strip()
+    grounded = bool(reply) and not bool(raw.get("no_answer")) and rank >= floor
+    if not grounded:
+        return {
+            "reply": (
+                f"This sits below the {threshold} confidence floor, so I will not state a repair fact. "
+                "I can raise a ticket and a specialist will follow up."
+            ),
+            "sources": [],
+            "confidence": confidence,
+            "no_answer": True,
+            "offer_ticket": True,
+            "used_manuals": False,
+        }
+    return {
+        "reply": reply,
+        "sources": list(raw.get("sources") or []),
+        "confidence": confidence,
+        "no_answer": False,
+        "offer_ticket": False,
+        "used_manuals": bool(raw.get("used_manuals")),
+    }
+
+
+def _read_json(path: Path, fallback: dict) -> dict:
+    if not path.is_file():
+        return copy.deepcopy(fallback)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return copy.deepcopy(fallback)
+    if not isinstance(data, dict):
+        return copy.deepcopy(fallback)
+    return data
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _load_state() -> dict:
+    data = _read_json(CONVERSATIONS_PATH, {"conversations": {}})
+    if not isinstance(data.get("conversations"), dict):
+        data["conversations"] = {}
+    return data
+
+
+def _store_state(data: dict) -> None:
+    _write_json(CONVERSATIONS_PATH, data)
+
+
+def _touch_stale(conv: dict) -> None:
+    if not conv.get("pending") or conv["id"] in IN_FLIGHT:
+        return
+    updated = conv.get("updated_at") or ""
+    try:
+        stamp = datetime.fromisoformat(updated)
+    except ValueError:
+        stamp = None
+    if stamp is None:
+        return
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    age = (datetime.now(timezone.utc) - stamp).total_seconds()
+    if age > 30:
+        conv["pending"] = False
+        conv["pending_count"] = 0
+
+
+def _status(conv: dict) -> str:
+    if conv.get("pending"):
+        return "thinking"
+    turns = conv.get("turns") or []
+    if any(turn.get("ticket_id") for turn in turns):
+        return "ticket"
+    support = [turn for turn in turns if turn.get("role") == "support"]
+    if not support:
+        return "open"
+    if support[-1].get("offer_ticket"):
+        return "offer"
+    return "answered"
+
+
+def _preview(conv: dict) -> str:
+    turns = conv.get("turns") or []
+    if not turns:
+        return "Waiting for the first question"
+    text = str(turns[-1].get("text") or "").replace("\n", " ").strip()
+    if len(text) > 88:
+        return text[:87].rstrip() + "…"
+    return text or "Waiting for the first question"
+
+
+def _public(conv: dict, *, include_turns: bool) -> dict:
+    payload = {
+        "id": conv["id"],
+        "title": conv.get("title") or "New case",
+        "created_at": conv.get("created_at"),
+        "updated_at": conv.get("updated_at"),
+        "pending": bool(conv.get("pending")),
+        "revision": int(conv.get("revision") or 0),
+        "status": _status(conv),
+        "preview": _preview(conv),
+    }
+    if include_turns:
+        payload["turns"] = copy.deepcopy(conv.get("turns") or [])
+    return payload
+
+
+def _require(state: dict, conversation_id: str) -> dict:
+    conv = state["conversations"].get(conversation_id)
+    if not isinstance(conv, dict):
+        raise DeskError(404, "That case is not on this desk")
+    _touch_stale(conv)
+    return conv
+
+
+def list_conversations() -> dict:
+    with LOCK:
+        state = _load_state()
+        changed = False
+        for conv in state["conversations"].values():
+            before = bool(conv.get("pending"))
+            _touch_stale(conv)
+            changed = changed or before != bool(conv.get("pending"))
+        if changed:
+            _store_state(state)
+        rows = [_public(conv, include_turns=False) for conv in state["conversations"].values()]
+    rows.sort(key=lambda row: row.get("updated_at") or "", reverse=True)
+    return {"conversations": rows}
+
+
+def create_conversation() -> dict:
+    now = _now()
+    conv = {
+        "id": _new_id(),
+        "title": "New case",
+        "created_at": now,
+        "updated_at": now,
+        "pending": False,
+        "pending_count": 0,
+        "revision": 1,
+        "turns": [],
+    }
+    with LOCK:
+        state = _load_state()
+        state["conversations"][conv["id"]] = conv
+        _store_state(state)
+    return _public(conv, include_turns=True)
+
+
+def get_conversation(conversation_id: str) -> dict:
+    with LOCK:
+        state = _load_state()
+        conv = _require(state, conversation_id)
+        _store_state(state)
+        return _public(conv, include_turns=True)
+
+
+def _cache_key(question: str, config: dict) -> tuple[str, str]:
+    normalized = normalize_question(question)
+    return f"{config['confidence_threshold']}:{normalized}", normalized
+
+
+def _close_question(left: str, right: str) -> bool:
+    left_tokens = set(left.split())
+    right_tokens = set(right.split())
+    if len(left_tokens) < 4 or len(right_tokens) < 4:
+        return False
+    shorter = min(len(left_tokens), len(right_tokens))
+    longer = max(len(left_tokens), len(right_tokens))
+    if shorter / longer < 0.8:
+        return False
+    return len(left_tokens & right_tokens) / shorter >= 0.9
+
+
+def _load_cache() -> dict:
+    data = _read_json(CACHE_PATH, {"entries": {}})
+    if not isinstance(data.get("entries"), dict):
+        data["entries"] = {}
+    return data
+
+
+def lookup_cache(question: str, config: dict) -> dict | None:
+    key, normalized = _cache_key(question, config)
+    if not normalized:
+        return None
+    with LOCK:
+        cache = _load_cache()
+        entries: dict = cache["entries"]
+        found_key = key if key in entries else None
+        if found_key is None:
+            for candidate, entry in entries.items():
+                if entry.get("threshold") != config["confidence_threshold"]:
+                    continue
+                if _close_question(normalized, str(entry.get("normalized") or "")):
+                    found_key = candidate
+                    break
+        if found_key is None:
+            return None
+        entry = entries[found_key]
+        entry["hits"] = int(entry.get("hits") or 1) + 1
+        _write_json(CACHE_PATH, cache)
+        return {
+            "reply": entry.get("reply") or "",
+            "sources": list(entry.get("sources") or []),
+            "confidence": entry.get("confidence") or "none",
+            "no_answer": bool(entry.get("no_answer")),
+            "offer_ticket": bool(entry.get("offer_ticket")),
+            "used_manuals": bool(entry.get("used_manuals")),
+            "cached": True,
+            "cache_hits": entry["hits"],
+        }
+
+
+def store_cache(question: str, decided: dict, config: dict) -> None:
+    key, normalized = _cache_key(question, config)
+    if not normalized:
+        return
+    with LOCK:
+        cache = _load_cache()
+        previous = cache["entries"].get(key) or {}
+        cache["entries"][key] = {
+            "normalized": normalized,
+            "threshold": config["confidence_threshold"],
+            "hits": int(previous.get("hits") or 1),
+            "reply": decided.get("reply") or "",
+            "sources": list(decided.get("sources") or []),
+            "confidence": decided.get("confidence") or "none",
+            "no_answer": bool(decided.get("no_answer")),
+            "offer_ticket": bool(decided.get("offer_ticket")),
+            "used_manuals": bool(decided.get("used_manuals")),
+            "updated_at": _now(),
+        }
+        _write_json(CACHE_PATH, cache)
+
+
+def _manual_index_guard(path: Path) -> None:
+    if path.resolve() == MANUAL_BM25.resolve():
+        raise DeskError(500, "Refusing to write the manual Expo index")
+
+
+def ingest_exchange(conversation_id: str, turn_id: str, question: str, decided: dict) -> None:
+    """Append one desk exchange to the Expo live index and nowhere else."""
+    _manual_index_guard(LIVE_BM25)
+    _manual_index_guard(LIVE_CHUNKS)
+    body = (
+        f"[Expo conversation {conversation_id}]\n"
+        f"Customer: {question.strip()}\n"
+        f"Desk: {str(decided.get('reply') or '').strip()}\n"
+    )
+    digest = sha256(f"{conversation_id}:{turn_id}".encode("utf-8")).hexdigest()[:16]
+    record = {
+        "id": f"expo_live_{digest}",
+        "text": body[:4000],
+        "title": "Expo conversation",
+        "source_url": f"expo://conversations/{conversation_id}",
+        "filename": f"{conversation_id}.json",
+        "domain": "customer_support",
+        "source_kind": "expo_conversation",
+        "source_priority": 40,
+        "is_synthetic": False,
+        "conversation_id": conversation_id,
+        "turn_id": turn_id,
+        "confidence": decided.get("confidence"),
+        "no_answer": bool(decided.get("no_answer")),
+    }
+    with LOCK:
+        LIVE_ROOT.mkdir(parents=True, exist_ok=True)
+        existing: list[dict] = []
+        if LIVE_CHUNKS.is_file():
+            for line in LIVE_CHUNKS.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    item = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(item, dict) and item.get("id") != record["id"]:
+                    existing.append(item)
+        existing.append(record)
+        tmp = LIVE_CHUNKS.with_suffix(".jsonl.tmp")
+        tmp.write_text("".join(json.dumps(item, ensure_ascii=False) + "\n" for item in existing), encoding="utf-8")
+        tmp.replace(LIVE_CHUNKS)
+        _rebuild_live_bm25(existing)
+
+
+def _ensure_prism_path() -> None:
+    import sys
+
+    root = str(EXPO_ROOT.parent)
+    backend = str(EXPO_ROOT.parent / "backend")
+    for entry in (root, backend):
+        if entry not in sys.path:
+            sys.path.insert(0, entry)
+
+
+def _rebuild_live_bm25(records: list[dict]) -> None:
+    _manual_index_guard(LIVE_BM25)
+    _ensure_prism_path()
+    from rank_bm25 import BM25Okapi
+
+    from prism.core.store import tokenize
+
+    tokenized = [tokenize(str(item.get("text") or "")) or ["empty"] for item in records]
+    bm25 = BM25Okapi(tokenized)
+    payload = {
+        "ids": [item["id"] for item in records],
+        "docs": [item.get("text") or "" for item in records],
+        "metadatas": [{key: value for key, value in item.items() if key != "text"} for item in records],
+        "bm25": bm25,
+    }
+    tmp = LIVE_BM25.with_suffix(".pkl.tmp")
+    with tmp.open("wb") as handle:
+        pickle.dump(payload, handle)
+    tmp.replace(LIVE_BM25)
+
+
+def live_count() -> int:
+    if not LIVE_CHUNKS.is_file():
+        return 0
+    return sum(1 for line in LIVE_CHUNKS.read_text(encoding="utf-8").splitlines() if line.strip())
+
+
+def _model_name() -> str:
+    _ensure_prism_path()
+    from expo.warmup import model_for
+    from prism.core.ollama_client import SHOWFLOOR_OLLAMA_HOST, use_ollama_host
+
+    host = SHOWFLOOR_OLLAMA_HOST
+    use_ollama_host(host)
+    return model_for("expo", host)
+
+
+def _finish_pending(conversation_id: str) -> None:
+    with LOCK:
+        state = _load_state()
+        conv = state["conversations"].get(conversation_id)
+        if not isinstance(conv, dict):
+            return
+        conv["pending_count"] = max(0, int(conv.get("pending_count") or 1) - 1)
+        conv["pending"] = conv["pending_count"] > 0
+        conv["revision"] = int(conv.get("revision") or 0) + 1
+        conv["updated_at"] = _now()
+        _store_state(state)
+
+
+def ask_in_conversation(conversation_id: str, message: str) -> dict:
+    from expo.support import answer_question
+
+    question = (message or "").strip()
+    if not question:
+        raise DeskError(400, "Question is empty")
+    if len(question) > 4000:
+        raise DeskError(400, "Question is too long")
+
+    config = get_config()
+    user_turn = {
+        "id": _new_id(),
+        "role": "user",
+        "text": question,
+        "at": _now(),
+    }
+    with LOCK:
+        state = _load_state()
+        conv = _require(state, conversation_id)
+        conv["turns"].append(user_turn)
+        if conv.get("title") in (None, "", "New case"):
+            conv["title"] = question[:72]
+        conv["pending_count"] = int(conv.get("pending_count") or 0) + 1
+        conv["pending"] = True
+        conv["revision"] = int(conv.get("revision") or 0) + 1
+        conv["updated_at"] = _now()
+        _store_state(state)
+
+    IN_FLIGHT.add(conversation_id)
+    model = None
+    settled = False
+    try:
+        cached = lookup_cache(question, config)
+        if cached:
+            decided = cached
+        else:
+            model = _model_name()
+            decided = apply_threshold(answer_question(question, model=model), config)
+            decided["cached"] = False
+            store_cache(question, decided, config)
+        support_id = _new_id()
+        try:
+            ingest_exchange(conversation_id, support_id, question, decided)
+            ingested = True
+        except Exception:
+            ingested = False
+        support_turn = {
+            "id": support_id,
+            "role": "support",
+            "text": decided["reply"],
+            "at": _now(),
+            "sources": decided.get("sources") or [],
+            "confidence": decided.get("confidence"),
+            "no_answer": bool(decided.get("no_answer")),
+            "offer_ticket": bool(decided.get("offer_ticket")),
+            "used_manuals": bool(decided.get("used_manuals")),
+            "cached": bool(decided.get("cached")),
+            "cache_hits": decided.get("cache_hits"),
+            "ingested": ingested,
+            "ticket_id": None,
+        }
+        with LOCK:
+            state = _load_state()
+            conv = _require(state, conversation_id)
+            conv["turns"].append(support_turn)
+            conv["pending_count"] = max(0, int(conv.get("pending_count") or 1) - 1)
+            conv["pending"] = conv["pending_count"] > 0
+            conv["revision"] = int(conv.get("revision") or 0) + 1
+            conv["updated_at"] = _now()
+            _store_state(state)
+            settled = True
+            public = _public(conv, include_turns=True)
+    except Exception:
+        if not settled:
+            _finish_pending(conversation_id)
+        raise
+    finally:
+        IN_FLIGHT.discard(conversation_id)
+
+    return {
+        "conversation": public,
+        "turn": support_turn,
+        "model": model,
+        "confidence_threshold": config["confidence_threshold"],
+    }
+
+
+def open_ticket(conversation_id: str, turn_id: str | None = None) -> dict:
+    with LOCK:
+        state = _load_state()
+        conv = _require(state, conversation_id)
+        target = None
+        if turn_id:
+            target = next((turn for turn in conv["turns"] if turn.get("id") == turn_id), None)
+        if target is None:
+            target = next(
+                (
+                    turn
+                    for turn in reversed(conv["turns"])
+                    if turn.get("role") == "support" and turn.get("offer_ticket")
+                ),
+                None,
+            )
+        if target is None or target.get("role") != "support":
+            raise DeskError(400, "This case has no reply waiting on a ticket")
+        if not target.get("offer_ticket") and not target.get("ticket_id"):
+            raise DeskError(400, "This reply is confident enough that it does not need a ticket")
+        if target.get("ticket_id"):
+            return {"ticket_id": target["ticket_id"], "conversation": _public(conv, include_turns=True)}
+        ticket_id = "tkt_" + uuid.uuid4().hex[:8]
+        question = ""
+        seen_target = False
+        for turn in reversed(conv["turns"]):
+            if turn.get("id") == target.get("id"):
+                seen_target = True
+                continue
+            if seen_target and turn.get("role") == "user":
+                question = str(turn.get("text") or "")
+                break
+        record = {
+            "id": ticket_id,
+            "conversation_id": conversation_id,
+            "turn_id": target.get("id"),
+            "question": question,
+            "created_at": _now(),
+            "status": "open",
+        }
+        TICKETS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        with TICKETS_PATH.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        target["ticket_id"] = ticket_id
+        conv["revision"] = int(conv.get("revision") or 0) + 1
+        conv["updated_at"] = _now()
+        _store_state(state)
+        return {"ticket_id": ticket_id, "conversation": _public(conv, include_turns=True)}

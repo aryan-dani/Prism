@@ -1,0 +1,5 @@
+{
+  "answers_from": "manuals",
+  "manuals": "Product manuals. These are the only texts Expo retrieves.",
+  "conversations": "Synthetic support conversations. Training labels, not product truth. Not indexed."
+}

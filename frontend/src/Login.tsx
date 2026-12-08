@@ -3,6 +3,7 @@ import { getDemoUsers, login, type DemoUsersResponse } from './api'
 
 type Props = {
   onLoggedIn: () => void
+  onBack?: () => void
   checking?: boolean
 }
 
@@ -20,7 +21,7 @@ const ROLE_BLURB: Record<string, string> = {
   finance_staff: 'Plus CTC and compensation',
 }
 
-export default function Login({ onLoggedIn, checking = false }: Props) {
+export default function Login({ onLoggedIn, onBack, checking = false }: Props) {
   const [email, setEmail] = useState('alex.employee@prism.local')
   const [password, setPassword] = useState('Prism2026!')
   const [busy, setBusy] = useState(false)
@@ -80,6 +81,11 @@ export default function Login({ onLoggedIn, checking = false }: Props) {
       </section>
 
       <section className="login-panel anim-fade-up" style={{ animationDelay: '0.08s' }}>
+        {onBack && (
+          <button type="button" className="btn btn-ghost login-back" onClick={onBack}>
+            All products
+          </button>
+        )}
         {checking ? (
           <div className="login-checking">
             <div className="brand-mark">Prism</div>
@@ -88,7 +94,9 @@ export default function Login({ onLoggedIn, checking = false }: Props) {
         ) : (
           <>
             <h1>Sign in</h1>
-            <p className="login-lead">Access is enforced at retrieval, not just the UI.</p>
+            <p className="login-lead">
+              Mayhem signs you in so retrieval only uses what this person is allowed to see.
+            </p>
             <form className="login-form" onSubmit={(e) => void onSubmit(e)}>
               <label className="field">
                 Email
