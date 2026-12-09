@@ -40,13 +40,13 @@ export const VAD_GATE_MARGIN = 0.08
 export const VAD_GATE_RATIO = 2
 
 /**
- * Normal adult pace. 1 is the voice's own rate.
- * Anything under 1 plays in slow motion.
+ * Slightly under the engine default so neural voices stay conversational
+ * instead of clipped and machine-fast.
  */
-export const SPEECH_RATE = 1
+export const SPEECH_RATE = 0.94
 
-/** Normal adult pitch. 1 is the voice's own pitch. */
-export const SPEECH_PITCH = 1
+/** Soften pitch a touch for less desktop-robot timbre. */
+export const SPEECH_PITCH = 0.98
 
 export const SPEECH_VOLUME = 1
 
@@ -239,29 +239,33 @@ export type VoiceChoice = {
   name?: string
 }
 
-const WARM_VOICE = /natural|neural|aria|jenny|guy|sonia|libby|neerja|natasha|davis/
-const FLAT_VOICE = /david|zira|mark|hazel|george|heera|ravi/
+const WARM_VOICE = /natural|neural|online|aria|jenny|guy|sonia|libby|neerja|natasha|davis|sara|michelle|andrew|emma|ryan/
+const FLAT_VOICE = /david|zira|mark|hazel|george|heera|ravi|sam/
 
-/** Higher is less like a classic desktop robot voice. Local still beats a remote wait. */
+/** Higher is less like a classic desktop robot voice. */
 export function voiceWarmth(voice: VoiceChoice): number {
   const name = (voice.name || '').toLowerCase()
   const lang = (voice.lang || '').toLowerCase()
-  let score = voice.localService ? 40 : 0
-  if (/natural|neural/.test(name)) score += 60
+  let score = voice.localService ? 20 : 0
+  if (/natural|neural/.test(name)) score += 80
+  if (/online/.test(name)) score += 24
   if (WARM_VOICE.test(name)) score += 16
-  if (FLAT_VOICE.test(name) && !/natural|neural/.test(name)) score -= 30
-  if (lang === 'en-in') score += 10
-  else if (lang.startsWith('en-gb') || lang.startsWith('en-us')) score += 4
+  if (FLAT_VOICE.test(name) && !/natural|neural/.test(name)) score -= 40
+  if (lang === 'en-in') score += 8
+  else if (lang.startsWith('en-gb') || lang.startsWith('en-us')) score += 6
   else if (lang.startsWith('en')) score += 1
   return score
 }
 
-/** A local voice starts immediately. A remote voice waits on the network and sounds late. */
+/**
+ * Prefer a natural/neural English voice even when a flat local voice is present.
+ * Robotic desktop voices are worse than a short wait for Natural voices.
+ */
 export function chooseEnglishVoice<T extends VoiceChoice>(voices: readonly T[]): T | null {
   const english = voices.filter((voice) => voice.lang.toLowerCase().startsWith('en'))
   if (!english.length) return null
-  const local = english.filter((voice) => voice.localService)
-  const pool = local.length > 0 ? local : english
+  const natural = english.filter((voice) => /natural|neural/i.test(voice.name || ''))
+  const pool = natural.length > 0 ? natural : english
   return [...pool].sort((left, right) => voiceWarmth(right) - voiceWarmth(left) || (left.name || '').localeCompare(right.name || ''))[0]
 }
 

@@ -322,13 +322,14 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
     let streamed = ''
     let announced = ''
     const announce = (full: string, finished: boolean) => {
+      // Speak once when the reply is final. Streaming drafts re-start the same
+      // sentence ("Yes you can clea-" then "Yes you can clean") and sound broken.
+      if (!finished) return
       if (!options?.speak || activeIdRef.current !== sentId || !speech?.isArmed(armed)) return
       const clean = spokenLead(readableManualText(full))
-      if (!clean) return
-      if (announced === clean && !finished) return
-      if (announced.startsWith(clean) && announced !== clean) return
+      if (!clean || announced === clean) return
       announced = clean
-      speech.speak(clean, startedAt, armed, finished)
+      speech.speak(clean, startedAt, armed, true)
     }
     const showToken = (next: string, replace = false) => {
       streamed = replace ? next : streamed + next

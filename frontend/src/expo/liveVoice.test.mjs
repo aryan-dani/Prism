@@ -165,19 +165,19 @@ test('a syllable gap still lets sustained speech stop playback', () => {
   assert.equal(stopped, true)
 })
 
-test('speech rate and pitch are a normal voice and playback does not lead in', () => {
-  assert.equal(voice.SPEECH_RATE, 1)
-  assert.equal(voice.SPEECH_PITCH, 1)
+test('speech rate and pitch stay conversational and playback does not lead in', () => {
+  assert.equal(voice.SPEECH_RATE, 0.94)
+  assert.equal(voice.SPEECH_PITCH, 0.98)
   assert.equal(voice.SPEECH_VOLUME, 1)
   assert.equal(voice.SPEAK_START_MS, 40)
   assert.equal(voice.speakDelayMs(false), 0)
   assert.equal(voice.speakDelayMs(true), 40)
   assert.ok(voice.SPEAK_START_MS < voice.FIRST_WORD_MARK_MS)
-  assert.deepEqual(voice.speakingProsody(), { rate: 1, pitch: 1, volume: 1 })
+  assert.deepEqual(voice.speakingProsody(), { rate: 0.94, pitch: 0.98, volume: 1 })
   assert.equal(voice.ENDPOINT_MS, 450)
 })
 
-test('a local voice is used so playback does not wait on a remote engine', () => {
+test('a natural English voice beats a flat local desktop robot', () => {
   const remote = voice.chooseEnglishVoice([
     { lang: 'en-IN', localService: false, name: 'Google en-IN' },
     { lang: 'en-US', localService: true, name: 'Microsoft Aria' },
@@ -191,7 +191,7 @@ test('a local voice is used so playback does not wait on a remote engine', () =>
   assert.equal(localIndia?.name, 'Microsoft Neerja')
   const natural = voice.chooseEnglishVoice([
     { lang: 'en-IN', localService: true, name: 'Microsoft Heera' },
-    { lang: 'en-US', localService: true, name: 'Microsoft Aria Online (Natural)' },
+    { lang: 'en-US', localService: false, name: 'Microsoft Aria Online (Natural)' },
   ])
   assert.equal(natural?.name, 'Microsoft Aria Online (Natural)')
 })

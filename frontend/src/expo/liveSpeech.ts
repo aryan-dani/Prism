@@ -5,11 +5,10 @@
  * Listen until a pause, let the desk show thinking, then speak from the first
  * sentence. The caller can interrupt.
  *
- * The 675 ms path is ENDPOINT_MS (450) and then sentence 0 queued on the next
- * turn. FIRST_WORD_MARK_MS only reports onstart. It does not delay speak().
- * An idle synthesis queue speaks on this turn. Rate 1 and pitch 1 stay on the
- * voice's own pace, after the voice is chosen, so Chrome does not drift into
- * slow motion.
+ * The desk speaks the final lead once (Support waits for finished). Streaming
+ * drafts are not spoken, so a corrected first sentence does not restart.
+ * FIRST_WORD_MARK_MS only reports onstart. Soft prosody keeps neural voices
+ * from sounding clipped.
  */
 
 import {
