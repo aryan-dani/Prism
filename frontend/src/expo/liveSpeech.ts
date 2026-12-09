@@ -280,12 +280,18 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     })
   }
 
-  function enqueue(utters: SpeechSynthesisUtterance[], armed: number, restart: boolean) {
+  function enqueue(utters: SpeechSynthesisUtterance[], armed: number, restart: boolean, onAudible?: () => void) {
     const synth = window.speechSynthesis
-    if (!synth || utters.length === 0) return
+    if (!synth || utters.length === 0) {
+      onAudible?.()
+      return
+    }
     hookFinish(utters[utters.length - 1], armed)
     if (!restart) {
-      if (token !== armed) return
+      if (token !== armed) {
+        onAudible?.()
+        return
+      }
       if (synth.paused) synth.resume()
       for (const utter of utters) synth.speak(utter)
       return
@@ -294,7 +300,10 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     if (queueBusy) synth.cancel()
     const delay = speakDelayMs(queueBusy)
     const run = () => {
-      if (token !== armed) return
+      if (token !== armed) {
+        onAudible?.()
+        return
+      }
       if (synth.paused) synth.resume()
       for (const utter of utters) synth.speak(utter)
     }
@@ -303,7 +312,12 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   }
 
   function speakBrowser(parts: string[], startedAt: number, armed: number, lead: boolean, restart: boolean, onAudible?: () => void) {
-    enqueue(buildUtters(parts, startedAt, armed, lead, onAudible), armed, restart)
+    const utters = buildUtters(parts, startedAt, armed, lead, onAudible)
+    if (!window.speechSynthesis || utters.length === 0) {
+      onAudible?.()
+      return
+    }
+    enqueue(utters, armed, restart, onAudible)
     ensureBarge(armed)
   }
 
@@ -353,6 +367,9 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
         }
         try {
           await audio.play()
+          // onplay is the normal gate. Resolving play() covers a browser
+          // that starts audio without that event.
+          onAudible?.()
         } catch {
           haltLocalAudio()
           speakBrowser([clean], startedAt, armed, true, true, onAudible)
@@ -381,7 +398,10 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
       return
     }
     const synth = window.speechSynthesis
-    if (!synth) return
+    if (!synth) {
+      onAudible?.()
+      return
+    }
     const rewrite = Boolean(queuedText) && !clean.startsWith(queuedText) && !queuedText.startsWith(clean)
     if (rewrite && finishHook) {
       finishHook.onend = null

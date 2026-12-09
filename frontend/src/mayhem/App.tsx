@@ -143,7 +143,11 @@ export default function App({
   )
 
   useEffect(() => {
-    void bootstrap()
+    let cancel = false
+    void bootstrap(() => cancel)
+    return () => {
+      cancel = true
+    }
   }, [])
 
   useEffect(() => {
@@ -182,26 +186,29 @@ export default function App({
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  async function bootstrap() {
+  async function bootstrap(cancelled: () => boolean = () => false) {
     try {
       const [h, list, prompts] = await Promise.all([getHealth(), listSessions(), listSavedPrompts()])
+      if (cancelled()) return
       setHealth(h)
       setSessions(list)
       setSavedPrompts(prompts)
       if (user.role === 'hr_staff' || user.role === 'finance_staff') {
         try {
           const d = await getDenials()
-          setDenials(d.denials.slice(0, 8))
+          if (!cancelled()) setDenials(d.denials.slice(0, 8))
         } catch {
-          setDenials([])
+          if (!cancelled()) setDenials([])
         }
       }
+      if (cancelled()) return
       if (list.length) {
         await loadSession(list[0].id, list)
       } else {
         await startNewChat(false)
       }
     } catch (err) {
+      if (cancelled()) return
       if (err instanceof AuthError) {
         onAuthLost?.()
         return

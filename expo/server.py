@@ -155,7 +155,12 @@ def health():
     manifest_path = EXPO_ROOT / "index" / "manifest.json"
     manifest = {}
     if manifest_path.is_file():
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        try:
+            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            loaded = None
+        if isinstance(loaded, dict):
+            manifest = loaded
     config: dict = {}
     try:
         config = get_config()

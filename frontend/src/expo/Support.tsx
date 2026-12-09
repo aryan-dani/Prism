@@ -362,6 +362,7 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
     let streamed = ''
     let announced = ''
     let audible = !options?.speak
+    let settledSend = false
     let finalConversation: ExpoCase | null = null
     const publishSupport = (text: string) => {
       const partial: ExpoTurn = {
@@ -376,17 +377,38 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
         setTurns((prev) => [...prev.filter((turn) => turn.id !== localId), partial])
       }
     }
+    const releaseDesk = () => {
+      streamingRef.current[sentId] = null
+      setAwaitingToken(false)
+      markThinking(sentId, false)
+      const queued = queuedRef.current
+      queuedRef.current = null
+      if (queued && speech?.isLive()) {
+        void sendRef.current(queued.message, { speak: true, startedAt: queued.startedAt })
+      } else if (speech?.isLive() && !speech.isSpeaking() && speech.isArmed(armed)) {
+        speech.listen()
+      }
+    }
     const reveal = () => {
       if (audible) return
       audible = true
-      if (finalConversation) {
-        streamingRef.current[sentId] = null
-        markThinking(sentId, false)
-        acceptRef.current(finalConversation)
-        setAwaitingToken(false)
+      if (!finalConversation) {
+        if (streamed) publishSupport(streamed)
         return
       }
-      if (streamed) publishSupport(streamed)
+      // remember() ignores turns while this case is still marked busy.
+      streamingRef.current[sentId] = null
+      markThinking(sentId, false)
+      acceptRef.current(finalConversation)
+      const last = [...finalConversation.turns].reverse().find((turn) => turn.role === 'support')
+      if (speech?.isArmed(armed) ?? true) {
+        setStatus(
+          last?.offer_ticket
+            ? 'The manuals do not cover that. You can raise a ticket.'
+            : 'Answered from the manuals',
+        )
+      }
+      if (settledSend) releaseDesk()
     }
     const announce = (full: string, finished: boolean) => {
       if (!options?.speak || activeIdRef.current !== sentId || !speech?.isArmed(armed)) return
@@ -429,6 +451,8 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
       }
     } catch (err) {
       epochRef.current += 1
+      audible = true
+      speech?.cancelSpeech()
       streamingRef.current[sentId] = null
       markThinking(sentId, false)
       const note = readableFailure(
@@ -471,16 +495,11 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
         )
       }
     } finally {
-      streamingRef.current[sentId] = null
-      setAwaitingToken(false)
-      markThinking(sentId, false)
-      const queued = queuedRef.current
-      queuedRef.current = null
-      if (queued && speech?.isLive()) {
-        void sendRef.current(queued.message, { speak: true, startedAt: queued.startedAt })
-      } else if (speech?.isLive() && !speech.isSpeaking() && speech.isArmed(armed)) {
-        speech.listen()
-      }
+      // A voice reply stays on this case until playback starts. Releasing
+      // earlier let the next question replace the hidden answer.
+      const waitingForPlayback = Boolean(options?.speak && announced && !audible)
+      settledSend = true
+      if (!waitingForPlayback) releaseDesk()
     }
   }
 
@@ -948,6 +967,7 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
               }}
               onPointerUp={() => speech?.release()}
               onPointerCancel={() => speech?.release()}
+              onLostPointerCapture={() => speech?.release()}
               onContextMenu={(event) => event.preventDefault()}
             >
               {listening ? 'Release' : 'Hold to talk'}

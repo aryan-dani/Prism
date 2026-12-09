@@ -563,8 +563,10 @@ def ask_in_conversation(conversation_id: str, message: str, on_token=None, on_re
         conv["revision"] = int(conv.get("revision") or 0) + 1
         conv["updated_at"] = _now()
         _store_state(state)
+        # Claim the case before releasing the lock. A second ask that
+        # arrives in the gap would otherwise store another user turn.
+        IN_FLIGHT.add(conversation_id)
 
-    IN_FLIGHT.add(conversation_id)
     model = None
     settled = False
     try:
