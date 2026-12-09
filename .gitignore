@@ -18,6 +18,7 @@ backend/data/raw/
 backend/data/chroma/
 expo/index/
 expo/runs/
+expo/tts_models/
 backend/data/uploads/
 backend/data/sessions.db
 backend/data/sessions.db-*

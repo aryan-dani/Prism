@@ -1,5 +1,7 @@
 /** Shared copy for desk and review queue rows. Never surface "Not stated". */
 
+import { manualDisplayName } from './manualLabels'
+
 const BLANK = /^(not stated|n\/a|none|unknown|-|—)?$/i
 
 const PRODUCTS = [
@@ -49,6 +51,23 @@ function prettyProduct(value: string): string {
   return value.replace(/\b[a-z]/g, (part) => part[0].toUpperCase() + part.slice(1))
 }
 
+/** Never show raw or truncated manual filenames in the queue. */
+function friendlyLabel(value: string): string {
+  const text = stated(value)
+  if (!text) return ''
+  const restored = text
+    .replace(/\.pd?$/i, '.pdf')
+    .replace(/\.doc$/i, '.docx')
+  const looksLikeFile =
+    /\.(pdf|docx?|md|txt|html)\b/i.test(restored) ||
+    /^(SFC|Numi|Sensate|Blade|Kohler)[A-Za-z0-9._-]+/i.test(restored) ||
+    (/[A-Z][a-z]+[A-Z]/.test(restored) &&
+      /Installation|Instructions|Guide|Warranty|Specification|Manual|QuickStart/i.test(restored) &&
+      !/\s/.test(restored))
+  if (!looksLikeFile) return text
+  return manualDisplayName({ title: restored.includes('.') ? restored : `${restored}.pdf` })
+}
+
 function clip(text: string, max = 96): string {
   if (text.length <= max) return text
   return `${text.slice(0, max - 1).trimEnd()}…`
@@ -96,8 +115,12 @@ export function ticketRowCopy(item: {
       [summary.failed, summary.wants, item.preview, item.question, summary.text].filter(Boolean).join(' '),
     ) ||
     'Ticket'
-  const product = prettyProduct(rawProduct)
+  const product = prettyProduct(friendlyLabel(rawProduct) || rawProduct)
   const problem =
+    friendlyLabel(stated(summary.failed)) ||
+    friendlyLabel(stated(summary.wants)) ||
+    friendlyLabel(stated(item.preview)) ||
+    friendlyLabel(stated(item.question)) ||
     stated(summary.failed) ||
     stated(summary.wants) ||
     stated(item.preview) ||
@@ -117,12 +140,14 @@ export function caseRowCopy(item: {
   updated_at?: string
   created_at?: string
 }): QueueRowCopy {
-  const title = stated(item.title) || 'New case'
-  const preview = stated(item.preview)
-  const found = productFromText(title) || productFromText(preview)
+  const rawTitle = stated(item.title) || 'New case'
+  const rawPreview = stated(item.preview)
+  const title = friendlyLabel(rawTitle) || rawTitle
+  const preview = friendlyLabel(rawPreview) || rawPreview
+  const found = productFromText(title) || productFromText(preview) || productFromText(rawTitle) || productFromText(rawPreview)
   const product = prettyProduct(found || (title === 'New case' ? 'Case' : title))
   let problem = ''
-  if (title === 'New case') {
+  if (title === 'New case' || rawTitle === 'New case') {
     problem = preview || 'Waiting for the first question'
   } else if (preview && preview !== title && !preview.toLowerCase().startsWith(title.toLowerCase().slice(0, 24))) {
     problem = preview
@@ -130,11 +155,11 @@ export function caseRowCopy(item: {
     problem = title
   }
   if (problem === product || !stated(problem)) {
-    problem = preview && preview !== product ? preview : title === 'New case' ? 'Waiting for the first question' : title
+    problem = preview && preview !== product ? preview : rawTitle === 'New case' ? 'Waiting for the first question' : title
   }
   return {
     product: clip(product, 64),
-    problem: clip(problem, 120),
+    problem: clip(friendlyLabel(problem) || problem, 120),
     when: formatQueueWhen(item.updated_at || item.created_at),
   }
 }

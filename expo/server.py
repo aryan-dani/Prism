@@ -17,7 +17,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 EXPO_ROOT = Path(__file__).resolve().parent
@@ -102,6 +102,11 @@ class ReviewStateRequest(BaseModel):
 class ReviewerLogin(BaseModel):
     email: str
     password: str
+
+
+class SpeakRequest(BaseModel):
+    text: str
+    voice: str | None = None
 
 
 def _reviewer_or_http(authorization: str | None) -> dict:
@@ -368,6 +373,27 @@ def warm_product(body: WarmRequest):
     if body.product == "expo":
         use_ollama_host(host)
     return {**report, "host": host, "vram_free_gb": _free_gb(int(report.get("vram_bytes") or 0))}
+
+
+@app.get("/tts")
+def tts_status():
+    from expo.tts import ready
+
+    return ready()
+
+
+@app.post("/tts")
+def tts_speak(body: SpeakRequest):
+    """Kokoro on CPU. Leaves the showfloor chat model on the GPU."""
+    from expo.tts import TtsError, synthesize_wav
+
+    try:
+        wav = synthesize_wav(body.text, voice=(body.voice or "").strip() or "af_heart")
+    except TtsError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(503, f"TTS failed: {exc}") from exc
+    return Response(content=wav, media_type="audio/wav")
 
 
 @app.post("/ask")

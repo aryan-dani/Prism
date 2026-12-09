@@ -447,6 +447,22 @@ function expoUrl(path: string): string {
   return import.meta.env.DEV ? `/expo-api${path}` : `${EXPO_API_ORIGIN}${path}`
 }
 
+/** Local Kokoro TTS (CPU). Returns a WAV blob for the spoken lead. */
+export async function speakExpoLead(text: string, signal?: AbortSignal): Promise<Blob> {
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (!clean) throw new Error('nothing to speak')
+  const res = await fetch(expoUrl('/tts'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text: clean, voice: 'af_heart' }),
+    signal: signal ?? AbortSignal.timeout(60_000),
+  })
+  if (!res.ok) {
+    throw new Error(await expoError(res, `TTS failed (${res.status})`))
+  }
+  return res.blob()
+}
+
 async function expoError(res: Response, fallback: string): Promise<string> {
   return readableFailure(await res.text(), fallback)
 }

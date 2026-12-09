@@ -28,6 +28,8 @@ dependencies = [
     "xhtml2pdf>=0.2.16",
     "tiktoken>=0.7",
     "bcrypt>=4.1",
+    "kokoro-onnx>=0.4",
+    "soundfile>=0.12",
 ]
 
 [project.optional-dependencies]

@@ -11,6 +11,7 @@
  * from sounding clipped.
  */
 
+import { speakExpoLead } from '../api'
 import {
   ENDPOINT_MS,
   FIRST_WORD_MARK_MS,
@@ -76,11 +77,30 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   let queuedText = ''
   let finishHook: SpeechSynthesisUtterance | null = null
   let marked = false
+  let localAudio: HTMLAudioElement | null = null
+  let localObjectUrl: string | null = null
+  let localAbort: AbortController | null = null
 
   function clearEndpoint() {
     if (endpointTimer !== null) {
       window.clearTimeout(endpointTimer)
       endpointTimer = null
+    }
+  }
+
+  function haltLocalAudio() {
+    localAbort?.abort()
+    localAbort = null
+    if (localAudio) {
+      localAudio.onended = null
+      localAudio.onerror = null
+      localAudio.pause()
+      localAudio.src = ''
+      localAudio = null
+    }
+    if (localObjectUrl) {
+      URL.revokeObjectURL(localObjectUrl)
+      localObjectUrl = null
     }
   }
 
@@ -105,6 +125,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     queuedText = ''
     finishHook = null
     marked = false
+    haltLocalAudio()
     window.speechSynthesis?.cancel()
     speaking = false
     handlers.onSpeaking(false)
@@ -277,12 +298,78 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     else run()
   }
 
+  function speakBrowser(parts: string[], startedAt: number, armed: number, lead: boolean, restart: boolean) {
+    enqueue(buildUtters(parts, startedAt, armed, lead), armed, restart)
+    ensureBarge(armed)
+  }
+
+  function speakLocalLead(clean: string, startedAt: number, armed: number) {
+    pauseListen()
+    speaking = true
+    marked = false
+    queuedText = clean
+    spokenNow = clean
+    handlers.onSpeaking(true)
+    handlers.onStatus('Speaking with Kokoro…')
+    const abort = new AbortController()
+    localAbort = abort
+    void speakExpoLead(clean, abort.signal)
+      .then(async (blob) => {
+        if (token !== armed || abort.signal.aborted) return
+        const url = URL.createObjectURL(blob)
+        localObjectUrl = url
+        const audio = new Audio(url)
+        localAudio = audio
+        audio.onended = () => {
+          if (localObjectUrl === url) {
+            URL.revokeObjectURL(url)
+            localObjectUrl = null
+          }
+          localAudio = null
+          finishSpeaking(armed)
+        }
+        audio.onerror = () => {
+          haltLocalAudio()
+          speakBrowser([clean], startedAt, armed, true, true)
+        }
+        const at = performance.now()
+        audio.onplay = () => {
+          window.setTimeout(() => {
+            if (!marked && token === armed) {
+              marked = true
+              const ms = Math.max(0, Math.round(at - startedAt))
+              handlers.onFirstWord(ms)
+              handlers.onStatus(`First spoken word in ${ms} ms · Kokoro`)
+            }
+          }, FIRST_WORD_MARK_MS)
+          void startVad(armed)
+        }
+        try {
+          await audio.play()
+          ensureBarge(armed)
+        } catch {
+          haltLocalAudio()
+          speakBrowser([clean], startedAt, armed, true, true)
+        }
+      })
+      .catch(() => {
+        if (token !== armed || abort.signal.aborted) return
+        localAbort = null
+        speakBrowser([clean], startedAt, armed, true, true)
+      })
+  }
+
   function speak(text: string, startedAt: number, armed: number, finished = false) {
     if (armed !== token) return
-    const synth = window.speechSynthesis
-    if (!synth) return
     const clean = text.replace(/\s+/g, ' ').trim()
     if (!clean) return
+    // Final lead: prefer local Kokoro (CPU) once. Streaming drafts stay silent.
+    if (finished && !queuedText && !speaking) {
+      speakLocalLead(clean, startedAt, armed)
+      return
+    }
+    const synth = window.speechSynthesis
+    if (!synth) return
     const rewrite = Boolean(queuedText) && !clean.startsWith(queuedText) && !queuedText.startsWith(clean)
     if (rewrite && finishHook) {
       finishHook.onend = null
@@ -301,12 +388,10 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
       speaking = true
       if (rewrite) marked = false
       handlers.onSpeaking(true)
-      enqueue(buildUtters(parts, startedAt, armed, true), armed, true)
-      ensureBarge(armed)
+      speakBrowser(parts, startedAt, armed, true, true)
       return
     }
-    enqueue(buildUtters(parts, startedAt, armed, false), armed, false)
-    ensureBarge(armed)
+    speakBrowser(parts, startedAt, armed, false, false)
   }
 
   function ensureBarge(armed: number) {
@@ -470,6 +555,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     }
     recognition = null
     haltVad()
+    haltLocalAudio()
     token += 1
     queuedText = ''
     spokenNow = ''
