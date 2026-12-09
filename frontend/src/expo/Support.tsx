@@ -50,6 +50,17 @@ function formatWhen(iso: string): string {
   return `${clock} IST`
 }
 
+function manualChip(source: { title?: string; source_url?: string }): string {
+  const title = (source.title || '').trim()
+  if (title && !title.includes('expo://') && !title.includes('corpus/')) return title
+  const tail = (source.source_url || title).split('/').filter(Boolean).pop() || ''
+  try {
+    return decodeURIComponent(tail) || 'Manual'
+  } catch {
+    return tail || 'Manual'
+  }
+}
+
 function confidenceTone(confidence?: string | null): string {
   switch ((confidence || '').toLowerCase()) {
     case 'high':
@@ -92,6 +103,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
   const thinkingRef = useRef<Record<string, boolean>>({})
   const queuedRef = useRef<{ message: string; startedAt: number } | null>(null)
   const sheetRef = useRef<HTMLDivElement>(null)
+  const voiceLogRef = useRef<HTMLDivElement>(null)
   const sendRef = useRef<(text: string, options?: { speak?: boolean; startedAt?: number }) => void>(() => {})
   const speechRef = useRef<LiveSpeech | null>(null)
   const streamingRef = useRef<Record<string, ExpoTurn | null>>({})
@@ -188,6 +200,12 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
     if (!node) return
     node.scrollTop = node.scrollHeight
   }, [turns, activePending, activeId])
+
+  useEffect(() => {
+    const node = voiceLogRef.current
+    if (!node || panel !== 'comms') return
+    node.scrollTop = node.scrollHeight
+  }, [turns, heard, panel, speaking, listening])
 
   function markThinking(id: string, value: boolean) {
     const next = { ...thinkingRef.current, [id]: value }
@@ -457,6 +475,23 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
   }
 
   const active = cases.find((item) => item.id === activeId) ?? null
+  const voiceState: 'idle' | 'listening' | 'speaking' | 'interrupted' = speaking
+    ? 'speaking'
+    : live && status.startsWith('Interrupted')
+      ? 'interrupted'
+      : listening
+        ? 'listening'
+        : 'idle'
+  const voiceLine =
+    voiceState === 'speaking'
+      ? 'Speaking.'
+      : voiceState === 'listening'
+        ? 'Listening.'
+        : voiceState === 'interrupted'
+          ? 'Interrupted.'
+          : awaitingToken
+            ? 'Reading the manuals.'
+            : 'Tap Talk to start.'
   const phase = listening
     ? 'Listening… pause to send'
     : speaking
@@ -519,7 +554,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
         </div>
       </aside>
 
-      <section className="desk-sheet" aria-label="Support case">
+      <section className={`desk-sheet${panel === 'comms' ? ' is-comms' : ''}`} aria-label="Support case">
         <div className="desk-tabs" role="tablist" aria-label="Case and communications">
           <button
             type="button"
@@ -575,42 +610,41 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
               </header>
               <p role={turn.error ? 'alert' : undefined}>{turn.text}</p>
               {turn.role === 'support' && !turn.error && (
-                <div className="desk-actions">
-                  {turn.canonical && (
-                    <div className="desk-formats" role="toolbar" aria-label="Same answer, five formats">
-                      {FORMATS.map((fmt) => (
-                        <button
-                          key={fmt.id}
-                          type="button"
-                          className={`format-btn format-${fmt.id}${formatView?.turnId === turn.id && formatView.format === fmt.id ? ' is-active' : ''}`}
-                          disabled={formatBusy !== null}
-                          onClick={() => void openFormat(turn, fmt.id)}
-                        >
-                          {formatBusy === `${turn.id}:${fmt.id}` ? '…' : fmt.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <div className="desk-action-meta">
-                    {turn.confidence && (
-                      <span className={`chip conf ${confidenceTone(turn.confidence)}`}>{turn.confidence} confidence</span>
-                    )}
-                    {turn.sources?.map((source) => (
-                      <span className="chip source" key={source.source_url || source.title}>
-                        {source.title}
-                      </span>
-                    ))}
-                    {!turn.ticket_id && (
+                <div className="desk-actions" role="toolbar" aria-label="Same answer, five formats">
+                  {turn.canonical &&
+                    FORMATS.map((fmt) => (
                       <button
+                        key={fmt.id}
                         type="button"
-                        className="desk-raise"
-                        disabled={raising === turn.id}
-                        onClick={() => void raise(turn.id)}
+                        className={`format-btn format-${fmt.id}${formatView?.turnId === turn.id && formatView.format === fmt.id ? ' is-active' : ''}`}
+                        disabled={formatBusy !== null}
+                        onClick={() => void openFormat(turn, fmt.id)}
                       >
-                        {raising === turn.id ? 'Raising…' : 'Raise a ticket'}
+                        {formatBusy === `${turn.id}:${fmt.id}` ? '…' : fmt.label}
                       </button>
-                    )}
-                  </div>
+                    ))}
+                  {turn.sources?.map((source) => {
+                    const label = manualChip(source)
+                    if (!label || label.includes('expo://')) return null
+                    return (
+                      <span className="chip source" key={source.source_url || label}>
+                        {label}
+                      </span>
+                    )
+                  })}
+                  {turn.confidence && (
+                    <span className={`chip conf ${confidenceTone(turn.confidence)}`}>{turn.confidence} confidence</span>
+                  )}
+                  {!turn.ticket_id && (
+                    <button
+                      type="button"
+                      className="desk-raise"
+                      disabled={raising === turn.id}
+                      onClick={() => void raise(turn.id)}
+                    >
+                      {raising === turn.id ? 'Raising…' : 'Raise a ticket'}
+                    </button>
+                  )}
                 </div>
               )}
               {formatView?.turnId === turn.id && (
@@ -657,17 +691,24 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
           )}
         </div>
 
-        <section className="desk-comms" hidden={panel !== 'comms'} role="tabpanel" aria-label="Communications">
-          <p className="section-label">Live speech</p>
-          <h2>Talk, then pause.</h2>
-          <p className="desk-note">
-            The microphone and speakers stay on this machine. The desk listens until you pause, then speaks from the
-            first sentence. Playback stops only when you actually talk over it.
-          </p>
-          <div className="desk-comms-row">
+        <section
+          className={`desk-comms is-${voiceState}`}
+          hidden={panel !== 'comms'}
+          role="tabpanel"
+          aria-label="Communications"
+        >
+          <div className="voice-stage">
+            <div className={`voice-orb is-${voiceState}`} aria-hidden="true">
+              <span className="voice-orb-ring" />
+              <span className="voice-orb-ring voice-orb-ring-outer" />
+              <span className="voice-orb-core" />
+            </div>
+            <p className="voice-status" role="status">
+              {voiceLine}
+            </p>
             <button
               type="button"
-              className={`desk-talk${listening ? ' is-live' : ''}${speaking ? ' is-speaking' : ''}`}
+              className={`voice-talk desk-talk${listening ? ' is-live' : ''}${speaking ? ' is-speaking' : ''}${voiceState === 'interrupted' ? ' is-interrupted' : ''}`}
               aria-pressed={live || speaking}
               aria-label={speaking ? 'Interrupt the reply' : live ? 'Stop live voice' : 'Start live voice'}
               disabled={!canListen}
@@ -679,23 +720,37 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
                 } else speech?.start()
               }}
             >
-              <span />
-              <span />
-              <span />
-              <span />
+              Talk
             </button>
-            <p className="desk-note">{phase || status}</p>
+            <div className="voice-transcript" ref={voiceLogRef} aria-label="Voice transcript">
+              {turns
+                .filter((turn) => turn.text.trim())
+                .map((turn) => (
+                  <article key={turn.id} className={`voice-line ${turn.role === 'user' ? 'is-you' : 'is-desk'}`}>
+                    <span className="who">{turn.role === 'user' ? 'You' : 'Desk'}</span>
+                    <p>{turn.text}</p>
+                  </article>
+                ))}
+              {heard.trim() && (
+                <article className="voice-line is-you is-draft">
+                  <span className="who">You</span>
+                  <p>{heard}</p>
+                </article>
+              )}
+              {turns.length === 0 && !heard.trim() && (
+                <p className="voice-empty">The conversation will appear here as you talk.</p>
+              )}
+            </div>
+            {firstWordMs !== null && (
+              <p className="sr-only" data-first-word-ms={firstWordMs}>
+                First spoken word in {firstWordMs} ms.
+              </p>
+            )}
+            {!canListen && (
+              <p className="voice-hint">This browser has no speech recognizer. Typed questions on the case still work.</p>
+            )}
+            {!canSpeak && <p className="voice-hint">This browser will not speak replies. The text still appears on the case.</p>}
           </div>
-          {heard && <p className="desk-comms-heard">{heard}</p>}
-          {firstWordMs !== null && (
-            <p className="desk-note" data-first-word-ms={firstWordMs}>
-              First spoken word in {firstWordMs} ms.
-            </p>
-          )}
-          {!canListen && (
-            <p className="desk-note">This browser has no speech recognizer. Typed questions on the case still work.</p>
-          )}
-          {!canSpeak && <p className="desk-note">This browser will not speak replies. The text still appears on the case.</p>}
         </section>
 
         <form
