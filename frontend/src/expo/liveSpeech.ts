@@ -53,7 +53,7 @@ export type LiveSpeech = {
   clearEndpoint: () => void
   arm: () => number
   cancelSpeech: () => void
-  speak: (text: string, startedAt: number, armed: number, finished?: boolean) => void
+  speak: (text: string, startedAt: number, armed: number, finished?: boolean, onAudible?: () => void) => void
   hold: () => void
   release: () => void
   isArmed: (armed: number) => boolean
@@ -251,12 +251,13 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     utter.onerror = () => finishSpeaking(armed)
   }
 
-  function buildUtters(parts: string[], startedAt: number, armed: number, lead: boolean) {
+  function buildUtters(parts: string[], startedAt: number, armed: number, lead: boolean, onAudible?: () => void) {
     return parts.map((sentence, index) => {
       const utter = new SpeechSynthesisUtterance(sentence)
       applyProsody(utter)
       if (lead && index === 0) {
         utter.onstart = () => {
+          onAudible?.()
           const at = performance.now()
           window.setTimeout(() => {
             if (!marked && token === armed) {
@@ -301,12 +302,12 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     else run()
   }
 
-  function speakBrowser(parts: string[], startedAt: number, armed: number, lead: boolean, restart: boolean) {
-    enqueue(buildUtters(parts, startedAt, armed, lead), armed, restart)
+  function speakBrowser(parts: string[], startedAt: number, armed: number, lead: boolean, restart: boolean, onAudible?: () => void) {
+    enqueue(buildUtters(parts, startedAt, armed, lead, onAudible), armed, restart)
     ensureBarge(armed)
   }
 
-  function speakLocalLead(clean: string, startedAt: number, armed: number) {
+  function speakLocalLead(clean: string, startedAt: number, armed: number, onAudible?: () => void) {
     const abort = new AbortController()
     localAbort = abort
     const playback = speakExpoLead(kokoroSpeech(clean), abort.signal)
@@ -336,10 +337,11 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
         }
         audio.onerror = () => {
           haltLocalAudio()
-          speakBrowser([clean], startedAt, armed, true, true)
+          speakBrowser([clean], startedAt, armed, true, true, onAudible)
         }
         const at = performance.now()
         audio.onplay = () => {
+          onAudible?.()
           window.setTimeout(() => {
             if (!marked && token === armed) {
               marked = true
@@ -353,23 +355,29 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
           await audio.play()
         } catch {
           haltLocalAudio()
-          speakBrowser([clean], startedAt, armed, true, true)
+          speakBrowser([clean], startedAt, armed, true, true, onAudible)
         }
       })
       .catch(() => {
         if (token !== armed || abort.signal.aborted) return
         localAbort = null
-        speakBrowser([clean], startedAt, armed, true, true)
+        speakBrowser([clean], startedAt, armed, true, true, onAudible)
       })
   }
 
-  function speak(text: string, startedAt: number, armed: number, finished = false) {
-    if (armed !== token) return
+  function speak(text: string, startedAt: number, armed: number, finished = false, onAudible?: () => void) {
+    if (armed !== token) {
+      onAudible?.()
+      return
+    }
     const clean = text.replace(/\s+/g, ' ').trim()
-    if (!clean) return
+    if (!clean) {
+      onAudible?.()
+      return
+    }
     // Final lead: prefer local Kokoro (CPU) once. Streaming drafts stay silent.
     if (finished && !queuedText && !speaking) {
-      speakLocalLead(clean, startedAt, armed)
+      speakLocalLead(clean, startedAt, armed, onAudible)
       return
     }
     const synth = window.speechSynthesis

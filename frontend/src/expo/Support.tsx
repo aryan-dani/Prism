@@ -361,6 +361,33 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
     }
     let streamed = ''
     let announced = ''
+    let audible = !options?.speak
+    let finalConversation: ExpoCase | null = null
+    const publishSupport = (text: string) => {
+      const partial: ExpoTurn = {
+        id: localId,
+        role: 'support',
+        text,
+        at: new Date().toISOString(),
+      }
+      streamingRef.current[sentId] = partial
+      setAwaitingToken(false)
+      if (activeIdRef.current === sentId) {
+        setTurns((prev) => [...prev.filter((turn) => turn.id !== localId), partial])
+      }
+    }
+    const reveal = () => {
+      if (audible) return
+      audible = true
+      if (finalConversation) {
+        streamingRef.current[sentId] = null
+        markThinking(sentId, false)
+        acceptRef.current(finalConversation)
+        setAwaitingToken(false)
+        return
+      }
+      if (streamed) publishSupport(streamed)
+    }
     const announce = (full: string, finished: boolean) => {
       if (!options?.speak || activeIdRef.current !== sentId || !speech?.isArmed(armed)) return
       if (announced) return
@@ -369,21 +396,12 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
       const sentenceReady = clean.length >= 12 && /[.!?]["')\]]*$/.test(clean)
       if (!finished && !sentenceReady) return
       announced = clean
-      speech.speak(clean, startedAt, armed, true)
+      speech.speak(clean, startedAt, armed, true, reveal)
     }
     const showToken = (next: string, replace = false) => {
       streamed = replace ? next : streamed + next
-      const partial: ExpoTurn = {
-        id: localId,
-        role: 'support',
-        text: streamed,
-        at: new Date().toISOString(),
-      }
-      streamingRef.current[sentId] = partial
-      setAwaitingToken(false)
-      if (activeIdRef.current === sentId) {
-        setTurns((prev) => [...prev.filter((turn) => turn.id !== localId), partial])
-      }
+      if (!audible) return
+      publishSupport(streamed)
     }
     try {
       const result = await askExpoCaseStream(sentId, message, {
@@ -398,14 +416,17 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
         onReady: (text) => announce(text, true),
       })
       epochRef.current += 1
-      streamingRef.current[sentId] = null
-      markThinking(sentId, false)
-      acceptRef.current(result.conversation)
-      if (speech?.isArmed(armed) ?? true) {
-        if (result.turn.offer_ticket) setStatus('The manuals do not cover that. You can raise a ticket.')
-        else setStatus('Answered from the manuals')
-      }
+      finalConversation = result.conversation
       announce(result.turn.text, true)
+      if (!announced) reveal()
+      if (audible) {
+        streamingRef.current[sentId] = null
+        markThinking(sentId, false)
+        acceptRef.current(result.conversation)
+        if (speech?.isArmed(armed) ?? true) {
+          setStatus(result.turn.offer_ticket ? 'The manuals do not cover that. You can raise a ticket.' : 'Answered from the manuals')
+        }
+      }
     } catch (err) {
       epochRef.current += 1
       streamingRef.current[sentId] = null
