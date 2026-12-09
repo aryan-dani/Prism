@@ -194,25 +194,24 @@ export default function Landing({ user, onChoose, onLogout }: Props) {
           <div className="brief-grid">
             <article className="brief-card">
               <p className="section-label">Mayhem</p>
-              <svg className="arch-svg" viewBox="0 0 640 168" role="img" aria-label="Mayhem architecture">
-                <rect x="8" y="48" width="110" height="72" rx="10" />
-                <text x="63" y="78" textAnchor="middle">Browser</text>
-                <text x="63" y="96" textAnchor="middle" className="arch-sub">:8080</text>
-                <path d="M122 84 H148" />
-                <rect x="150" y="48" width="120" height="72" rx="10" />
-                <text x="210" y="78" textAnchor="middle">FastAPI</text>
-                <text x="210" y="96" textAnchor="middle" className="arch-sub">:8000 RBAC</text>
-                <path d="M274 84 H300" />
-                <rect x="302" y="28" width="150" height="112" rx="10" />
-                <text x="377" y="62" textAnchor="middle">Chroma + BM25</text>
-                <text x="377" y="80" textAnchor="middle" className="arch-sub">prism_kb</text>
-                <text x="377" y="98" textAnchor="middle" className="arch-sub">nomic-embed-text</text>
-                <text x="377" y="116" textAnchor="middle" className="arch-sub">RRF k = 60</text>
-                <path d="M456 84 H482" />
-                <rect x="484" y="48" width="146" height="72" rx="10" />
-                <text x="557" y="78" textAnchor="middle">Ollama</text>
-                <text x="557" y="96" textAnchor="middle" className="arch-sub">qwen2.5 7B</text>
-              </svg>
+              <div className="system-map" aria-label="Mayhem architecture">
+                <div className="system-stage">
+                  <span>Browser</span>
+                  <em>:8080</em>
+                </div>
+                <div className="system-stage">
+                  <span>FastAPI</span>
+                  <em>:8000 · RBAC</em>
+                </div>
+                <div className="system-stage is-core">
+                  <span>Chroma + BM25</span>
+                  <em>prism_kb · nomic-embed-text · RRF k = 60</em>
+                </div>
+                <div className="system-stage">
+                  <span>Ollama</span>
+                  <em>qwen2.5 7B</em>
+                </div>
+              </div>
               <p>
                 Docker UI on 8080, API on 8000. Ollama stays on the host at host.docker.internal:11434.
                 One collection holds every domain. The agent is a Python state machine, not a graph framework.
@@ -220,26 +219,24 @@ export default function Landing({ user, onChoose, onLogout }: Props) {
             </article>
             <article className="brief-card">
               <p className="section-label">Expo</p>
-              <svg className="arch-svg" viewBox="0 0 640 168" role="img" aria-label="Expo architecture">
-                <rect x="8" y="48" width="110" height="72" rx="10" />
-                <text x="63" y="78" textAnchor="middle">Vite desk</text>
-                <text x="63" y="96" textAnchor="middle" className="arch-sub">:5173</text>
-                <path d="M122 84 H148" />
-                <rect x="150" y="48" width="120" height="72" rx="10" />
-                <text x="210" y="78" textAnchor="middle">Expo API</text>
-                <text x="210" y="96" textAnchor="middle" className="arch-sub">:8095</text>
-                <path d="M274 84 H300" />
-                <rect x="302" y="28" width="150" height="112" rx="10" />
-                <text x="377" y="70" textAnchor="middle">BM25 only</text>
-                <text x="377" y="88" textAnchor="middle" className="arch-sub">expo/index</text>
-                <text x="377" y="106" textAnchor="middle" className="arch-sub">no Chroma</text>
-                <text x="377" y="124" textAnchor="middle" className="arch-sub">no embeddings</text>
-                <path d="M456 84 H482" />
-                <rect x="484" y="36" width="146" height="96" rx="10" />
-                <text x="557" y="70" textAnchor="middle">RTX 5080</text>
-                <text x="557" y="88" textAnchor="middle" className="arch-sub">Qwen3 14B Q5</text>
-                <text x="557" y="106" textAnchor="middle" className="arch-sub">Kokoro on CPU</text>
-              </svg>
+              <div className="system-map" aria-label="Expo architecture">
+                <div className="system-stage">
+                  <span>Vite desk</span>
+                  <em>:5173</em>
+                </div>
+                <div className="system-stage">
+                  <span>Expo API</span>
+                  <em>:8095</em>
+                </div>
+                <div className="system-stage is-core">
+                  <span>BM25 only</span>
+                  <em>expo/index · no Chroma · no embeddings</em>
+                </div>
+                <div className="system-stage">
+                  <span>RTX 5080</span>
+                  <em>Qwen3 14B Q5 · Kokoro on CPU</em>
+                </div>
+              </div>
               <p>
                 No Docker for the desk. Manuals are retrieved with BM25. Generation is the 14B Q5 on
                 100.111.110.89:11434. Kokoro speaks on that box&apos;s CPU and does not take the GPU.
@@ -310,33 +307,37 @@ export default function Landing({ user, onChoose, onLogout }: Props) {
               </ul>
             </article>
           </div>
-          <div className="landing-domains">
+          <div className="mix-panel">
             <p className="section-label">Mayhem chunk mix, approximate</p>
-            <div className="landing-domain-band">
-              <div className="landing-domain domain-customer_support">
-                <h2>~331</h2>
-                <p>Support. Assist crawl.</p>
-              </div>
-              <div className="landing-domain domain-privacy">
-                <h2>~51</h2>
-                <p>Privacy. Heading chunks.</p>
-              </div>
-              <div className="landing-domain domain-legal">
-                <h2>~45</h2>
-                <p>Legal and warranties.</p>
-              </div>
-              <div className="landing-domain">
-                <h2>~49</h2>
-                <p>HR. Synthetic policy.</p>
-              </div>
-              <div className="landing-domain domain-finance">
-                <h2>~22</h2>
-                <p>Finance. Synthetic policy.</p>
-              </div>
-              <div className="landing-domain domain-uploaded">
-                <h2>~519</h2>
-                <p>Rebuild total in the readme.</p>
-              </div>
+            <div className="mix-row">
+              <span>Support. Assist crawl.</span>
+              <i><b style={{ width: '64%' }} /></i>
+              <strong>~331</strong>
+            </div>
+            <div className="mix-row">
+              <span>Privacy. Heading chunks.</span>
+              <i><b style={{ width: '10%' }} /></i>
+              <strong>~51</strong>
+            </div>
+            <div className="mix-row">
+              <span>Legal and warranties.</span>
+              <i><b style={{ width: '9%' }} /></i>
+              <strong>~45</strong>
+            </div>
+            <div className="mix-row">
+              <span>HR. Synthetic policy.</span>
+              <i><b style={{ width: '9%' }} /></i>
+              <strong>~49</strong>
+            </div>
+            <div className="mix-row">
+              <span>Finance. Synthetic policy.</span>
+              <i><b style={{ width: '6%' }} /></i>
+              <strong>~22</strong>
+            </div>
+            <div className="mix-row">
+              <span>Rebuild total in the readme.</span>
+              <i><b style={{ width: '100%' }} /></i>
+              <strong>~519</strong>
             </div>
           </div>
         </div>
