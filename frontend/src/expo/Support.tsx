@@ -3,6 +3,7 @@ import type { ExpoSource } from '../api'
 import {
   askExpoCaseStream,
   createExpoCase,
+  deleteAllExpoCases,
   deleteExpoCase,
   getExpoCase,
   getExpoConfig,
@@ -19,6 +20,7 @@ import {
 import FormatPanel from '../mayhem/FormatPanel'
 import { readableFailure } from './failureText'
 import { createLiveSpeech, type LiveSpeech } from './liveSpeech'
+import { caseRowCopy, caseStatusLabel } from './queueCopy'
 import { EXPO_SUGGESTIONS } from './suggestions'
 
 type Props = {
@@ -35,14 +37,6 @@ const FORMATS = [
   { id: 'excel', label: 'Excel' },
   { id: 'email', label: 'Email' },
 ] as const
-
-const STATUS_LABEL: Record<string, string> = {
-  thinking: 'Thinking',
-  open: 'Open',
-  answered: 'Answered',
-  offer: 'Ticket offered',
-  ticket: 'Ticket open',
-}
 
 function formatWhen(iso: string): string {
   const date = new Date(iso)
@@ -123,6 +117,7 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
   const [heard, setHeard] = useState('')
   const [firstWordMs, setFirstWordMs] = useState<number | null>(null)
   const [raising, setRaising] = useState<string | null>(null)
+  const [clearing, setClearing] = useState(false)
   const [canListen, setCanListen] = useState(false)
   const [canSpeak, setCanSpeak] = useState(false)
   const [panel, setPanel] = useState<'case' | 'comms'>('case')
@@ -457,6 +452,36 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
     }
   }
 
+  async function removeAllCases() {
+    if (cases.length === 0 || clearing) return
+    setClearing(true)
+    setStatus('Clearing every case on the desk…')
+    const snapshot = cases
+    const ids = cases.map((item) => item.id)
+    for (const id of ids) deletedRef.current.add(id)
+    setCases([])
+    activeIdRef.current = null
+    setActiveId(null)
+    setTurns([])
+    setFormatView(null)
+    setReader(null)
+    bodies.current = {}
+    try {
+      const result = await deleteAllExpoCases()
+      setStatus(
+        result.count
+          ? `Removed ${result.count} case${result.count === 1 ? '' : 's'} from the desk.`
+          : 'The desk was already clear.',
+      )
+    } catch (err) {
+      for (const id of ids) deletedRef.current.delete(id)
+      setCases(snapshot)
+      setStatus(err instanceof Error ? err.message : 'Could not clear the desk')
+    } finally {
+      setClearing(false)
+    }
+  }
+
   async function openFormat(turn: ExpoTurn, format: string) {
     if (!activeId || !turn.canonical) return
     if (format === 'prose' && formatView?.format === 'prose') {
@@ -585,6 +610,7 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
   const placeholder = phase || 'Describe the fixture and what it is doing'
   const composer = listening ? heard || draft : draft
   const speech = speechRef.current
+  const activeCopy = active ? caseRowCopy(active) : null
 
   return (
     <div className="desk">
@@ -603,28 +629,44 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
           <p className="desk-note">Signed in as Reviewer. Ask the model from this desk.</p>
         )}
         {warmNote && <p className="desk-note">{warmNote}</p>}
-        <p className="section-label">Queue</p>
+        <div className="desk-queue-head">
+          <p className="section-label">Queue</p>
+          <button
+            type="button"
+            className="desk-clear-all"
+            disabled={cases.length === 0 || clearing}
+            onClick={() => void removeAllCases()}
+          >
+            {clearing ? 'Deleting…' : 'Delete all'}
+          </button>
+        </div>
         <div className="desk-queue-list" role="list">
           {cases.length === 0 && <p className="desk-note">No cases yet.</p>}
-          {cases.map((item) => (
-            <div key={item.id} className={`desk-case-row${item.id === activeId ? ' is-active' : ''}`} role="listitem">
-              <button type="button" className="desk-case-link" onClick={() => void openCase(item.id)}>
-                <span className="desk-case-title">{item.title}</span>
-                <span className={`desk-pill desk-pill-${item.pending || thinking[item.id] ? 'thinking' : item.status}`}>
-                  {STATUS_LABEL[item.pending || thinking[item.id] ? 'thinking' : item.status] ?? item.status}
-                </span>
-                <span className="desk-case-preview">{item.preview}</span>
-              </button>
-              <button
-                type="button"
-                className="desk-case-delete"
-                aria-label={`Delete ${item.title}`}
-                onClick={() => void removeCase(item.id)}
-              >
-                Delete
-              </button>
-            </div>
-          ))}
+          {cases.map((item) => {
+            const copy = caseRowCopy(item)
+            const pending = Boolean(item.pending || thinking[item.id])
+            const tone = pending ? 'thinking' : item.status
+            return (
+              <div key={item.id} className={`desk-case-row${item.id === activeId ? ' is-active' : ''}`} role="listitem">
+                <button type="button" className="desk-case-link" onClick={() => void openCase(item.id)}>
+                  <span className="desk-case-title">{copy.product}</span>
+                  <span className={`desk-pill desk-pill-${tone}`}>
+                    {caseStatusLabel(item.status, pending)}
+                  </span>
+                  <span className="desk-case-preview">{copy.problem}</span>
+                  {copy.when ? <span className="desk-case-when">{copy.when} IST</span> : null}
+                </button>
+                <button
+                  type="button"
+                  className="desk-case-delete"
+                  aria-label={`Delete ${copy.product}`}
+                  onClick={() => void removeCase(item.id)}
+                >
+                  Delete
+                </button>
+              </div>
+            )
+          })}
         </div>
         <div className="desk-floor">
           <p className="section-label">Manuals</p>
@@ -664,10 +706,11 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
         <header className="desk-sheet-bar">
           <div>
             <p className="section-label">Case</p>
-            <h1>{active?.title ?? 'New case'}</h1>
+            <h1>{activeCopy ? activeCopy.product : 'New case'}</h1>
+            {activeCopy ? <p className="desk-sheet-sub">{activeCopy.problem}</p> : null}
           </div>
           <span className={`desk-pill desk-pill-${activePending ? 'thinking' : active?.status ?? 'open'}`}>
-            {STATUS_LABEL[activePending ? 'thinking' : active?.status ?? 'open'] ?? 'Open'}
+            {caseStatusLabel(active?.status ?? 'open', activePending)}
           </span>
         </header>
 

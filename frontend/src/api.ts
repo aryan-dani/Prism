@@ -582,6 +582,7 @@ export type ExpoTicketBrief = {
   delivery: ExpoDelivery
   review?: ExpoReview
   preview?: string
+  question?: string
 }
 
 export type ExpoTicket = ExpoTicketBrief & {
@@ -729,6 +730,10 @@ export function deleteExpoCase(id: string) {
   return expoFetch<{ deleted: string }>(`/conversations/${id}`, { method: 'DELETE' })
 }
 
+export function deleteAllExpoCases() {
+  return expoFetch<{ deleted: string; count: number }>('/conversations', { method: 'DELETE' })
+}
+
 export type ExpoFormatResult = {
   format: string
   content: string
@@ -801,6 +806,10 @@ export function setExpoThreshold(confidenceThreshold: string) {
 
 export function deleteExpoTicket(id: string) {
   return expoFetch<{ deleted: string }>(`/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' }, true)
+}
+
+export function deleteAllExpoTickets() {
+  return expoFetch<{ deleted: string; count: number }>('/tickets', { method: 'DELETE' }, true)
 }
 
 export function setExpoTicketReview(id: string, state: 'queued' | 'handled') {

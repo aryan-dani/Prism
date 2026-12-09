@@ -264,6 +264,17 @@ def delete_conversation(conversation_id: str) -> dict:
     return {"deleted": conversation_id}
 
 
+def delete_all_conversations() -> dict:
+    """Clear every case on the desk. Later asks start from a new case."""
+    with LOCK:
+        state = _load_state()
+        count = len(state.get("conversations") or {})
+        state["conversations"] = {}
+        _store_state(state)
+    IN_FLIGHT.clear()
+    return {"deleted": "all", "count": count}
+
+
 def get_conversation(conversation_id: str) -> dict:
     with LOCK:
         state = _load_state()
@@ -851,6 +862,36 @@ def delete_ticket(ticket_id: str) -> dict:
     except DeliveryError as exc:
         raise DeskError(404, exc.message) from exc
     _clear_ticket_link(ticket_id)
+    return result
+
+
+def delete_all_tickets() -> dict:
+    from expo.delivery import delete_all_reviews
+
+    result = delete_all_reviews()
+    with LOCK:
+        state = _load_state()
+        changed = False
+        for conv in state.get("conversations", {}).values():
+            touched = False
+            if conv.get("ticket_id"):
+                conv["ticket_id"] = None
+                conv.pop("ticket_summary", None)
+                conv.pop("ticket_delivery", None)
+                touched = True
+            for turn in conv.get("turns") or []:
+                if not turn.get("ticket_id"):
+                    continue
+                turn["ticket_id"] = None
+                turn.pop("ticket_summary", None)
+                turn.pop("ticket_delivery", None)
+                touched = True
+            if touched:
+                conv["revision"] = int(conv.get("revision") or 0) + 1
+                conv["updated_at"] = _now()
+                changed = True
+        if changed:
+            _store_state(state)
     return result
 
 

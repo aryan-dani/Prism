@@ -11,7 +11,15 @@ from unittest.mock import patch
 import expo.desk as desk
 import expo.reviewer as reviewer
 from expo.delivery import CHANNEL, NOT_SENT
-from expo.desk import DeskError, create_conversation, get_conversation, get_ticket, list_tickets, open_ticket
+from expo.desk import (
+    DeskError,
+    create_conversation,
+    get_conversation,
+    get_ticket,
+    list_conversations,
+    list_tickets,
+    open_ticket,
+)
 from expo.summary import NOT_STATED, extract_summary
 
 
@@ -288,6 +296,25 @@ class TicketFlowTest(unittest.TestCase):
         with self.assertRaises(HTTPException):
             ticket_one(ticket_id, authorization=auth)
 
+    def test_delete_all_clears_the_outbox(self) -> None:
+        from expo.server import ticket_delete_all, ticket_list
+
+        created = create_conversation()
+        support_id = self._offer(
+            created["id"],
+            [
+                ("user", "The Numi seat is not heating."),
+                ("support", "I can raise a ticket."),
+            ],
+        )
+        open_ticket(created["id"], support_id)
+        auth = self._reviewer_auth()
+        self.assertTrue(ticket_list(authorization=auth)["tickets"])
+        cleared = ticket_delete_all(authorization=auth)
+        self.assertEqual(cleared["deleted"], "all")
+        self.assertGreaterEqual(cleared["count"], 1)
+        self.assertEqual(ticket_list(authorization=auth)["tickets"], [])
+
     def test_delete_drops_a_legacy_copy_so_it_cannot_return(self) -> None:
         record = {
             "id": "tkt_legacy",
@@ -481,6 +508,16 @@ class TicketFlowTest(unittest.TestCase):
         with self.assertRaises(DeskError):
             get_conversation(created["id"])
         self.assertEqual(get_conversation(other["id"])["id"], other["id"])
+
+    def test_delete_all_clears_every_case(self) -> None:
+        from expo.server import remove_all_conversations
+
+        create_conversation()
+        create_conversation()
+        cleared = remove_all_conversations()
+        self.assertEqual(cleared["deleted"], "all")
+        self.assertGreaterEqual(cleared["count"], 2)
+        self.assertEqual(list_conversations()["conversations"], [])
 
     def test_format_renders_the_stored_object_without_a_model(self) -> None:
         created = create_conversation()

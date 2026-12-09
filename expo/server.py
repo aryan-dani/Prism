@@ -30,6 +30,8 @@ from expo.desk import (  # noqa: E402
     DeskError,
     ask_in_conversation,
     create_conversation,
+    delete_all_conversations,
+    delete_all_tickets,
     delete_conversation,
     delete_ticket,
     get_config,
@@ -221,6 +223,11 @@ def conversation(conversation_id: str):
         raise HTTPException(exc.status, exc.message) from exc
 
 
+@app.delete("/conversations")
+def remove_all_conversations():
+    return delete_all_conversations()
+
+
 @app.delete("/conversations/{conversation_id}")
 def remove_conversation(conversation_id: str):
     try:
@@ -302,6 +309,12 @@ def conversation_ask_stream(conversation_id: str, body: AskRequest):
 def ticket_list(authorization: str | None = Header(default=None)):
     _reviewer_or_http(authorization)
     return list_tickets()
+
+
+@app.delete("/tickets")
+def ticket_delete_all(authorization: str | None = Header(default=None)):
+    _reviewer_or_http(authorization)
+    return delete_all_tickets()
 
 
 @app.get("/tickets/{ticket_id}")

@@ -126,6 +126,14 @@ def _review_of(row: dict) -> dict:
 
 def _brief(row: dict) -> dict:
     summary = row.get("summary") if isinstance(row.get("summary"), dict) else {}
+    failed = str(summary.get("failed") or "").strip()
+    wants = str(summary.get("wants") or "").strip()
+    product = str(summary.get("product") or "").strip()
+    preview = failed if failed and failed.lower() != "not stated" else ""
+    if not preview:
+        preview = wants if wants and wants.lower() != "not stated" else ""
+    if not preview:
+        preview = product if product and product.lower() != "not stated" else ""
     return {
         "id": row.get("id"),
         "conversation_id": row.get("conversation_id"),
@@ -134,7 +142,8 @@ def _brief(row: dict) -> dict:
         "summary": summary,
         "delivery": row.get("delivery"),
         "review": _review_of(row),
-        "preview": summary.get("failed") or summary.get("product") or "",
+        "preview": preview,
+        "question": str(row.get("question") or wants or ""),
     }
 
 
@@ -212,6 +221,18 @@ def delete_review(ticket_id: str) -> dict:
     if not removed:
         raise DeliveryError("That ticket is not in the local outbox")
     return {"deleted": ticket_id}
+
+
+def delete_all_reviews() -> dict:
+    """Clear the local outbox and legacy ticket file. Does not send email."""
+    removed = 0
+    with _lock():
+        for path in (_outbox_path(), _legacy_path()):
+            rows = _read(path)
+            removed += len(rows)
+            if path.is_file() or rows:
+                _write(path, [])
+    return {"deleted": "all", "count": removed}
 
 
 def set_review_state(ticket_id: str, state: str) -> dict:

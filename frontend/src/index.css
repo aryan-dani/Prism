@@ -2236,7 +2236,7 @@ a:focus-visible {
 .desk {
   height: 100%;
   display: grid;
-  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  grid-template-columns: minmax(18rem, 22rem) minmax(0, 1fr);
   overflow: hidden;
 }
 
@@ -2292,15 +2292,59 @@ a:focus-visible {
   border-radius: 999px;
 }
 
+.desk-sheet.is-comms,
+.desk-comms,
+.voice-stage,
 .voice-transcript {
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
 
+.desk-sheet.is-comms::-webkit-scrollbar,
+.desk-comms::-webkit-scrollbar,
+.voice-stage::-webkit-scrollbar,
 .voice-transcript::-webkit-scrollbar {
   width: 0;
   height: 0;
   display: none;
+}
+
+.desk-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  min-width: 0;
+}
+
+.desk-queue-head .section-label {
+  margin: 0;
+}
+
+.desk-clear-all {
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0.35rem 0.55rem;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+}
+
+.desk-clear-all:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: var(--danger);
+  background: rgba(139, 46, 46, 0.06);
+}
+
+.desk-clear-all:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .desk-queue-list {
@@ -2309,7 +2353,7 @@ a:focus-visible {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: 0.5rem;
   overflow: auto;
   padding-right: 0.15rem;
   scrollbar-gutter: stable;
@@ -2317,23 +2361,36 @@ a:focus-visible {
 
 .desk-case-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) max-content;
-  align-items: center;
-  gap: 0.35rem;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 0.45rem;
   min-width: 0;
-  padding: 0.2rem 0.35rem 0.2rem 0.15rem;
+  padding: 0.35rem 0.4rem 0.35rem 0.25rem;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--panel-strong);
   box-shadow: 0 1px 0 rgba(28, 36, 32, 0.03);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+  animation: desk-row-in 0.34s ease both;
+}
+
+.desk-case-row:hover {
+  border-color: var(--line-strong);
+  box-shadow: 0 8px 22px rgba(28, 36, 32, 0.06);
+  transform: translateY(-1px);
+}
+
+.desk-case-row.is-active {
+  border-color: rgba(15, 92, 76, 0.45);
+  box-shadow: 0 0 0 2px rgba(15, 92, 76, 0.12);
 }
 
 .desk-case-row.is-active .desk-case-link,
 .desk-queue-list > .desk-case-link.is-active,
 .desk-case-row:hover .desk-case-link,
 .desk-queue-list > .desk-case-link:hover {
-  background: var(--panel-strong);
-  border-color: var(--line);
+  background: transparent;
+  border-color: transparent;
 }
 
 .desk-case-delete {
@@ -2346,26 +2403,32 @@ a:focus-visible {
   font: inherit;
   font-size: 0.72rem;
   line-height: 1;
-  padding: 0.35rem 0.5rem;
+  padding: 0.42rem 0.55rem;
   border-radius: var(--radius-pill);
   cursor: pointer;
   white-space: nowrap;
+  transition: color 0.18s ease, border-color 0.18s ease, background 0.18s ease;
 }
 
 .desk-case-delete:hover {
   color: var(--danger);
   border-color: var(--danger);
+  background: rgba(139, 46, 46, 0.06);
 }
 
 .desk-case-link {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.15rem 0.45rem;
-  align-items: center;
+  grid-template-areas:
+    "title title"
+    "preview preview"
+    "meta pill";
+  gap: 0.28rem 0.45rem;
+  align-items: start;
   min-width: 0;
   width: 100%;
   text-align: left;
-  padding: 0.55rem 0.65rem;
+  padding: 0.45rem 0.5rem;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
@@ -2379,22 +2442,44 @@ a:focus-visible {
 }
 
 .desk-case-title {
+  grid-area: title;
   min-width: 0;
-  font-weight: 700;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+.desk-case-link .desk-pill {
+  grid-area: pill;
+  justify-self: end;
+  align-self: center;
 }
 
 .desk-case-preview {
-  grid-column: 1 / -1;
+  grid-area: preview;
   min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--muted);
   font-size: var(--text-xs);
-  line-height: 1.3;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+.desk-case-when {
+  grid-area: meta;
+  align-self: center;
+  color: var(--muted);
+  font-size: 0.66rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .desk-actions {
@@ -2471,13 +2556,13 @@ a:focus-visible {
   align-self: start;
   flex-shrink: 0;
   white-space: nowrap;
-  padding: 0.12rem 0.45rem;
+  padding: 0.18rem 0.5rem;
   border-radius: var(--radius-pill);
   background: var(--bg-deep);
   color: var(--ink-soft);
   font-size: 0.66rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-weight: 750;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
 }
 
@@ -2815,17 +2900,30 @@ a:focus-visible {
   justify-content: space-between;
   gap: 1rem;
   padding: 0.2rem 0.2rem 0.85rem;
+  animation: desk-rise 0.38s ease both;
 }
 
 .desk-sheet-bar h1 {
   margin: 0.2rem 0 0;
   font-family: var(--display);
-  font-size: clamp(1.7rem, 3vw, 2.3rem);
+  font-size: clamp(1.55rem, 2.8vw, 2.15rem);
   font-weight: 400;
   letter-spacing: -0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.desk-sheet-sub {
+  margin: 0.35rem 0 0;
+  max-width: 42rem;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
 }
 
 .desk-log {
@@ -3067,13 +3165,77 @@ a:focus-visible {
   }
 }
 
+@keyframes desk-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes desk-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.desk-rise {
+  animation: desk-rise 0.4s ease both;
+}
+
+.desk-brand .brand-mark {
+  transition: letter-spacing 0.25s ease;
+}
+
+.desk-brand:hover .brand-mark {
+  letter-spacing: 0.02em;
+}
+
+.desk-tab,
+.desk-clear-all,
+.desk-case-delete,
+.voice-talk {
+  transition: transform 0.18s ease, background 0.18s ease, border-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.desk-tab:active,
+.desk-clear-all:active,
+.desk-case-delete:active,
+.voice-talk:active {
+  transform: scale(0.98);
+}
+
 @media (max-width: 1280px) {
+  .desk {
+    grid-template-columns: minmax(16.5rem, 20rem) minmax(0, 1fr);
+  }
+
   .voice-orb {
     width: min(34vh, 240px);
+  }
+
+  .desk-case-preview {
+    -webkit-line-clamp: 2;
+  }
+
+  .desk-sheet-bar h1 {
+    font-size: clamp(1.4rem, 2.6vw, 1.9rem);
   }
 }
 
 @media (max-width: 820px) {
+  .desk {
+    grid-template-columns: 1fr;
+  }
+
   .voice-orb {
     width: min(28vh, 180px);
   }
@@ -3083,7 +3245,23 @@ a:focus-visible {
   }
 
   .desk-case-row {
-    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .desk-case-link {
+    gap: 0.18rem 0.4rem;
+  }
+
+  .desk-case-preview {
+    -webkit-line-clamp: 3;
+  }
+
+  .desk-queue-head {
+    margin-top: 0.15rem;
+  }
+
+  .desk-sheet-sub {
+    -webkit-line-clamp: 3;
   }
 }
 
@@ -3180,16 +3358,11 @@ a:focus-visible {
   font-weight: 650;
 }
 
-.desk-case-pills,
 .desk-review-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
   align-items: center;
-}
-
-.desk-case-pills {
-  justify-content: flex-end;
 }
 
 .desk-pill-handled {
@@ -3200,6 +3373,20 @@ a:focus-visible {
 .desk-pill-queued {
   background: #f3e2c4;
   color: var(--warn);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desk-case-row,
+  .desk-rise,
+  .desk-sheet-bar,
+  .desk-brand .brand-mark,
+  .desk-tab,
+  .desk-clear-all,
+  .desk-case-delete,
+  .voice-talk {
+    animation: none;
+    transition: none;
+  }
 }
 
 @media (max-width: 900px) {

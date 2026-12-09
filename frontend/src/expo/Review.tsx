@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
+  deleteAllExpoTickets,
   deleteExpoTicket,
   getExpoCase,
   getExpoConfig,
@@ -18,6 +19,7 @@ import {
   type ExpoTicketBrief,
   type ExpoTranscriptTurn,
 } from '../api'
+import { reviewStatusLabel, stated, ticketRowCopy } from './queueCopy'
 
 type Props = {
   ticketId: string | null
@@ -38,21 +40,23 @@ function formatWhen(iso?: string): string {
   return `${clock} IST`
 }
 
-function deliveryLabel(delivery?: ExpoDelivery | null): string {
-  if (!delivery) return 'Not recorded'
-  if (delivery.state === 'queued') return 'Queued locally'
-  if (delivery.state === 'not_delivered') return 'Not delivered'
-  return delivery.state
-}
-
-function reviewLabel(state?: string): string {
-  return state === 'handled' ? 'Handled' : 'Queued'
+function deliveryDetail(delivery?: ExpoDelivery | null): string {
+  if (!delivery) return 'Delivery state was not recorded. Do not treat this as sent.'
+  return delivery.detail || 'Delivery state was not recorded. Do not treat this as sent.'
 }
 
 function orderedRanks(config: ExpoConfig): string[] {
   return Object.entries(config.confidence_rank)
     .sort((left, right) => left[1] - right[1])
     .map(([name]) => name)
+}
+
+function firstUserQuestion(ticket: ExpoTicket | ExpoTicketBrief): string {
+  const turns = 'transcript' in ticket ? ticket.transcript || [] : []
+  for (const turn of turns) {
+    if (turn.role === 'user' && stated(turn.text)) return stated(turn.text)
+  }
+  return stated((ticket as ExpoTicket).question)
 }
 
 export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) {
@@ -67,6 +71,7 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
   const [threadNote, setThreadNote] = useState('')
   const [config, setConfig] = useState<ExpoConfig | null>(null)
   const [savingFloor, setSavingFloor] = useState(false)
+  const [clearing, setClearing] = useState(false)
   const [status, setStatus] = useState('Checking the reviewer sign-in…')
 
   useEffect(() => {
@@ -212,6 +217,28 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
     }
   }
 
+  async function removeAllTickets() {
+    if (tickets.length === 0 || clearing) return
+    setClearing(true)
+    setStatus('Clearing the local outbox…')
+    try {
+      const result = await deleteAllExpoTickets()
+      setTickets([])
+      setOpen(null)
+      setThread([])
+      window.location.hash = '#/review'
+      setStatus(
+        result.count
+          ? `Removed ${result.count} ticket${result.count === 1 ? '' : 's'} from the local outbox. No email was sent.`
+          : 'The local outbox was already empty.',
+      )
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : 'Could not clear the outbox')
+    } finally {
+      setClearing(false)
+    }
+  }
+
   async function chooseReview(id: string, state: 'queued' | 'handled') {
     setStatus(state === 'handled' ? 'Marking the ticket handled…' : 'Keeping the ticket queued…')
     try {
@@ -235,6 +262,12 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
   const summary = open?.summary
   const delivery = open?.delivery
   const reviewState = open?.review?.state === 'handled' ? 'handled' : 'queued'
+  const openCopy = open
+    ? ticketRowCopy({
+        ...open,
+        question: firstUserQuestion(open) || open.question,
+      })
+    : null
 
   if (!authReady) {
     return (
@@ -302,7 +335,7 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
   }
 
   return (
-    <div className="desk">
+    <div className="desk desk-review">
       <aside className="desk-queue">
         <button type="button" className="brand-home desk-brand" onClick={onHome}>
           <div className="brand-mark">Prism</div>
@@ -315,33 +348,42 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
           Sign out
         </button>
         <p className="desk-note">Signed in as {reviewer.name}. This sign-in can ask the model on the desk.</p>
-        <p className="section-label">Tickets</p>
+        <div className="desk-queue-head">
+          <p className="section-label">Tickets</p>
+          <button
+            type="button"
+            className="desk-clear-all"
+            disabled={tickets.length === 0 || clearing}
+            onClick={() => void removeAllTickets()}
+          >
+            {clearing ? 'Deleting…' : 'Delete all'}
+          </button>
+        </div>
         <div className="desk-queue-list" role="list">
           {tickets.length === 0 && <p className="desk-note">No tickets yet.</p>}
-          {tickets.map((item) => (
-            <div key={item.id} className={`desk-case-row${item.id === ticketId ? ' is-active' : ''}`} role="listitem">
-              <button type="button" className="desk-case-link" onClick={() => choose(item.id)}>
-                <span className="desk-case-title">{item.summary?.product || item.id}</span>
-                <span className="desk-case-pills">
-                  <span className={`desk-pill desk-pill-${item.delivery?.state || 'not_delivered'}`}>
-                    {deliveryLabel(item.delivery)}
-                  </span>
-                  <span className={`desk-pill desk-pill-${item.review?.state === 'handled' ? 'handled' : 'queued'}`}>
-                    {reviewLabel(item.review?.state)}
-                  </span>
-                </span>
-                <span className="desk-case-preview">{item.preview || item.summary?.failed}</span>
-              </button>
-              <button
-                type="button"
-                className="desk-case-delete"
-                aria-label={`Delete ${item.id}`}
-                onClick={() => void removeTicket(item.id)}
-              >
-                Delete
-              </button>
-            </div>
-          ))}
+          {tickets.map((item) => {
+            const copy = ticketRowCopy(item)
+            const chip = reviewStatusLabel(item.review?.state)
+            const chipTone = item.review?.state === 'handled' ? 'handled' : 'queued'
+            return (
+              <div key={item.id} className={`desk-case-row${item.id === ticketId ? ' is-active' : ''}`} role="listitem">
+                <button type="button" className="desk-case-link" onClick={() => choose(item.id)}>
+                  <span className="desk-case-title">{copy.product}</span>
+                  <span className={`desk-pill desk-pill-${chipTone}`}>{chip}</span>
+                  <span className="desk-case-preview">{copy.problem}</span>
+                  {copy.when ? <span className="desk-case-when">{copy.when} IST</span> : null}
+                </button>
+                <button
+                  type="button"
+                  className="desk-case-delete"
+                  aria-label={`Delete ${copy.product}`}
+                  onClick={() => void removeTicket(item.id)}
+                >
+                  Delete
+                </button>
+              </div>
+            )
+          })}
         </div>
         <div className="desk-floor">
           <p className="section-label">Confidence floor</p>
@@ -384,15 +426,11 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
         <header className="desk-sheet-bar">
           <div>
             <p className="section-label">Review</p>
-            <h1>{open ? open.id : 'Ticket'}</h1>
+            <h1>{openCopy ? openCopy.product : 'Ticket'}</h1>
+            {openCopy ? <p className="desk-sheet-sub">{openCopy.problem}</p> : null}
           </div>
           {open ? (
-            <span className="desk-review-actions">
-              <span className={`desk-pill desk-pill-${delivery?.state || 'not_delivered'}`}>
-                {deliveryLabel(delivery)}
-              </span>
-              <span className={`desk-pill desk-pill-${reviewState}`}>{reviewLabel(reviewState)}</span>
-            </span>
+            <span className={`desk-pill desk-pill-${reviewState}`}>{reviewStatusLabel(reviewState)}</span>
           ) : null}
         </header>
 
@@ -404,7 +442,7 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
             </div>
           )}
           {open && summary && (
-            <article className="desk-entry specialist">
+            <article className="desk-entry specialist desk-rise">
               <header>
                 <span className="who">For Kohler</span>
                 <time dateTime={open.created_at}>{formatWhen(open.created_at)}</time>
@@ -412,16 +450,16 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
               <p className="desk-note">This summary is what the team would receive. No email is sent.</p>
               <dl className="desk-summary">
                 <dt>Product</dt>
-                <dd data-summary-product={summary.product}>{summary.product}</dd>
+                <dd data-summary-product={summary.product}>{stated(summary.product) || openCopy?.product || '—'}</dd>
                 <dt>What failed</dt>
-                <dd>{summary.failed}</dd>
+                <dd>{stated(summary.failed) || openCopy?.problem || '—'}</dd>
                 <dt>Already tried</dt>
-                <dd>{summary.tried}</dd>
+                <dd>{stated(summary.tried) || '—'}</dd>
                 <dt>Customer wants</dt>
-                <dd>{summary.wants}</dd>
+                <dd>{stated(summary.wants) || firstUserQuestion(open) || '—'}</dd>
               </dl>
               <p className="desk-delivery" data-delivery-state={delivery?.state || 'missing'} role="status">
-                {delivery?.detail || 'Delivery state was not recorded. Do not treat this as sent.'}
+                {deliveryDetail(delivery)}
               </p>
               {delivery?.emailed === false && <p className="desk-note">No email was sent.</p>}
               <div className="desk-review-actions">
@@ -451,7 +489,7 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
             </article>
           )}
           {open && (
-            <article className="desk-entry">
+            <article className="desk-entry desk-rise">
               <header>
                 <span className="who">Conversation</span>
               </header>
