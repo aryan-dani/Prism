@@ -781,10 +781,13 @@ a:focus-visible {
 .answer-body {
   font-size: 0.98rem;
   color: var(--ink);
+  display: grid;
+  gap: 0.85rem;
 }
 
 .answer-body p {
-  margin: 0 0 0.75rem;
+  margin: 0;
+  line-height: 1.55;
 }
 
 .answer-body p:last-child {
@@ -793,26 +796,28 @@ a:focus-visible {
 
 .answer-body ol.answer-steps {
   list-style: none;
-  margin: 0.15rem 0 0.75rem;
-  padding: 0;
+  margin: 0;
+  padding: 0.15rem 0.1rem 0.25rem;
   display: grid;
-  gap: 0.4rem;
+  gap: 0.7rem;
   counter-reset: step;
 }
 
 .answer-steps li {
   counter-increment: step;
   display: grid;
-  grid-template-columns: 1.5rem 1fr;
-  gap: 0.5rem;
+  grid-template-columns: 1.65rem minmax(0, 1fr);
+  gap: 0.65rem;
   align-items: start;
   margin: 0;
+  line-height: 1.5;
+  overflow: visible;
 }
 
 .answer-steps li::before {
   content: counter(step);
-  width: 1.45rem;
-  height: 1.45rem;
+  width: 1.55rem;
+  height: 1.55rem;
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
@@ -820,14 +825,17 @@ a:focus-visible {
   font-weight: 800;
   display: grid;
   place-items: center;
+  flex-shrink: 0;
 }
 
 .answer-notes {
-  margin: 0 0 0.7rem;
-  padding: 0.55rem 0.75rem 0.55rem 1.35rem;
+  margin: 0;
+  padding: 0.7rem 0.85rem 0.7rem 1.4rem;
   border-radius: var(--radius-sm);
   background: #f4efe4;
   border: 1px solid #e2d8c4;
+  display: grid;
+  gap: 0.45rem;
 }
 
 .answer-body ul {
@@ -853,7 +861,8 @@ a:focus-visible {
 
 .answer-table-wrap {
   overflow-x: auto;
-  margin: 0.15rem 0 0.85rem;
+  margin: 0;
+  padding: 0.05rem 0.05rem 0.15rem;
 }
 
 .answer-body table {
@@ -2398,9 +2407,9 @@ a:focus-visible {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
+  gap: 0.7rem;
   overflow: auto;
-  padding: 0.2rem 0.35rem 0.55rem 0.1rem;
+  padding: 0.35rem 0.55rem 0.85rem 0.25rem;
   scrollbar-gutter: stable;
 }
 
@@ -2410,12 +2419,12 @@ a:focus-visible {
   align-items: stretch;
   gap: 0.45rem;
   min-width: 0;
-  padding: 0.4rem 0.45rem 0.4rem 0.3rem;
+  padding: 0.55rem 0.55rem 0.55rem 0.4rem;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--panel-strong);
   box-shadow: var(--elev-1);
-  overflow: hidden;
+  overflow: visible;
   isolation: isolate;
   transition: border-color 0.2s ease, box-shadow 0.2s ease;
   animation: desk-row-in 0.34s ease both;
@@ -2750,7 +2759,9 @@ a:focus-visible {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 1rem 1.15rem 0.85rem;
+  gap: 0.65rem;
+  padding: 1rem 1.2rem 1.15rem;
+  overflow: hidden;
 }
 
 .desk-tabs {
@@ -3250,13 +3261,13 @@ a:focus-visible {
 }
 
 .desk-log {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  padding: 0.35rem 0.2rem 1rem;
+  gap: 0.9rem;
+  padding: 0.45rem 0.35rem 1.15rem;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -3307,12 +3318,13 @@ a:focus-visible {
 }
 
 .desk-bubble {
-  padding: 0.95rem 1.05rem;
+  padding: 1.05rem 1.15rem 1.15rem;
   border-radius: var(--radius);
   border: 1px solid var(--line);
   background: var(--panel-strong);
   box-shadow: var(--elev-1);
-  overflow: hidden;
+  overflow: visible;
+  min-width: 0;
 }
 
 .desk-entry.customer .desk-bubble {
@@ -3414,24 +3426,27 @@ a:focus-visible {
 }
 
 .desk-reply {
+  flex: 0 0 auto;
   border: 1px solid var(--line);
-  border-top: 0;
-  border-radius: 0 0 var(--radius) var(--radius);
+  border-radius: var(--radius);
   background: var(--panel);
-  padding: 0.75rem 0.85rem 0.85rem;
+  padding: 0.9rem 0.95rem 1rem;
   box-shadow: var(--elev-1);
+  margin-top: 0.15rem;
+  overflow: visible;
 }
 
 .desk-reply textarea {
   width: 100%;
   resize: vertical;
-  min-height: 4.4rem;
+  min-height: 4.8rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--line-strong);
   background: var(--panel-strong);
   color: var(--ink);
-  padding: 0.75rem 0.85rem;
+  padding: 0.85rem 0.95rem;
   line-height: 1.45;
+  box-sizing: border-box;
 }
 
 .desk-reply textarea:focus {

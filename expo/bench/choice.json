@@ -1,13 +1,13 @@
 {
   "winner": {
-    "model": "qwen3.5:9b-q4_K_M",
-    "vram_used_mib": 7662,
-    "vram_free_mib": 8318,
+    "model": "dengcao/Qwen3-14B:Q5_K_M",
+    "vram_used_mib": 11720,
+    "vram_free_mib": 4260,
     "context_tokens": 4096,
     "processor": "100% GPU",
-    "support_tokens_per_second": 125.87,
-    "why": "After the 1800-conversation stress run, three unscored tags were measured alone on the RTX 5080. qwen3.5:9b-q4_K_M matched the support checklist (battery, sensor window, shutoff valve, offer to keep troubleshooting, no invented model or part number, five sentences) and decoded at 125.87 tok/s, faster than qwen2.5:14b-instruct at 89.32 tok/s. It used 7662 MiB and left 8318 MiB free. qwen3:14b (Q4_K_M) also matched the checklist but decoded at 83.26 tok/s, which is slower, so it does not replace the baseline. The official tag qwen3:14b-q5_K_M does not exist; dengcao/Qwen3-14B:Q5_K_M is that quant (10 GB) and matched the checklist at 79.30 tok/s with 4260 MiB free, also slower. The Q4 9B is the only tag that matched accuracy and was not slower, with the reserve intact.",
-    "support_response": "I understand how frustrating it is when your touchless kitchen faucet suddenly stops running water. First, please check if the batteries in the sensor unit are low and replace them if necessary. Next, gently clean the sensor window with a soft cloth to ensure no soap scum or debris is blocking the infrared signal. You should also verify that the shutoff valve located under the sink is fully open to allow water flow. If you have completed these steps and the faucet still does not activate, please let me know so we can continue troubleshooting together."
+    "support_tokens_per_second": 79.3,
+    "why": "Stronger than qwen3.5:9b-q4_K_M for Expo desk: Qwen3 14.8B at Q5_K_M, already on 100.111.110.89:11434. Alone on the RTX 5080 it used 11720 MiB and left 4260 MiB free (inside the 3–4 GB reserve). Official qwen3:14b-q5_K_M is not in the Ollama library; this dengcao tag is that quant. qwen3.5 has no 14B tag (9B then 27B); 27B and Qwen 4 stay out. qwen3:14b Q4 and qwen2.5:14b-instruct also fit but are weaker quants/older family than this Q5 14B.",
+    "support_response": "Thank you for reaching out. If your touchless kitchen faucet has stopped running water, please first check that the batteries are properly installed and not depleted. Next, clean the sensor window with a soft, dry cloth to ensure there is no dirt or buildup affecting its function. Also, make sure the shutoff valve under the sink is fully open. If these steps don't restore water flow, please let me know, and I'd be happy to help you troubleshoot further."
   },
   "gpu": {
     "name": "NVIDIA GeForce RTX 5080",

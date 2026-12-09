@@ -107,17 +107,75 @@ def hide_internal_paths(answer, chunks: list | None = None):
     return answer
 
 
+def _lead_only(text: str) -> str:
+    """Fact first: one short lead, no numbered dump, no repeated steps."""
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    first = re.split(r"\n\s*\n", raw, maxsplit=1)[0].strip()
+    kept: list[str] = []
+    for line in first.splitlines():
+        piece = line.strip()
+        if not piece or re.match(r"^\d+\.\s+\S", piece) or re.match(r"^[-*•]\s+\S", piece):
+            continue
+        kept.append(piece)
+    lead = re.sub(r"\s+", " ", " ".join(kept)).strip()
+    parts = [part.strip() for part in re.findall(r"[^.!?]+[.!?]?", lead) if part.strip()]
+    if len(parts) > 2:
+        lead = " ".join(parts[:2]).strip()
+    return lead
+
+
+def _tighten_answer(answer) -> None:
+    """Keep the fact, then a few short spaced steps. Drop dense repeats."""
+    lead = _lead_only(getattr(answer, "direct_answer", "") or "")
+    if lead:
+        answer.direct_answer = lead
+    lead_l = lead.lower()
+
+    steps: list[str] = []
+    seen: set[str] = set()
+    for raw in answer.steps or []:
+        step = re.sub(r"^\d+\.\s+", "", (raw or "").strip())
+        step = re.sub(r"\s+", " ", step).strip()
+        key = step.lower()
+        if not step or key in seen or (lead_l and key in lead_l):
+            continue
+        seen.add(key)
+        steps.append(step)
+        if len(steps) >= 6:
+            break
+    answer.steps = steps
+
+    facts = []
+    for fact in answer.key_facts or []:
+        label = (getattr(fact, "label", None) or "").strip()
+        value = (getattr(fact, "value", None) or "").strip()
+        if not label or not value:
+            continue
+        facts.append(fact)
+        if len(facts) >= 4:
+            break
+    answer.key_facts = facts
+
+    notes: list[str] = []
+    seen_notes: set[str] = set()
+    for raw in answer.caveats or []:
+        note = re.sub(r"\s+", " ", (raw or "").strip())
+        key = note.lower()
+        if not note or key in seen_notes or (lead_l and key in lead_l):
+            continue
+        seen_notes.add(key)
+        notes.append(note)
+        if len(notes) >= 2:
+            break
+    answer.caveats = notes
+
+
 def _present(answer) -> str:
-    """One prose answer. Key facts and numbered steps stay on the canonical object for the other formats."""
-    text = (answer.direct_answer or "").strip()
-    extra = []
-    for caveat in answer.caveats or []:
-        line = (caveat or "").strip()
-        if line and line.lower() not in text.lower():
-            extra.append(line)
-    if extra and not answer.no_answer:
-        text = f"{text}\n\n{' '.join(extra)}".strip()
-    return text
+    """Short lead only. Facts and numbered steps stay on the canonical object for the UI."""
+    _tighten_answer(answer)
+    return (answer.direct_answer or "").strip()
 
 
 def _words(text: str) -> set[str]:
