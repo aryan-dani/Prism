@@ -167,7 +167,10 @@ def rank_manual_indexes(
     warranty_question = _asks_warranty(question)
     hits: list[tuple[int, float]] = []
     rest: list[tuple[int, float]] = []
-    for index, score in enumerate(scores):
+    # A short or long score list must not raise. Indexes that have a
+    # document and a metadata row keep the same order as before.
+    limit = min(len(scores), len(docs), len(metas))
+    for index, score in enumerate(scores[:limit]):
         if float(score) <= 0:
             continue
         meta = metas[index] or {}

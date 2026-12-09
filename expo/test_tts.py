@@ -68,6 +68,7 @@ class TtsClientTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.server.shutdown()
         self.thread.join(timeout=3)
+        self.server.server_close()
         if self._prior is None:
             os.environ.pop("EXPO_TTS_ORIGIN", None)
         else:

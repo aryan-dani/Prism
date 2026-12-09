@@ -13,6 +13,7 @@ from expo.manuals import (
     pick_manual_chunks,
     prepared_refusal,
     product_for,
+    rank_manual_indexes,
 )
 from expo.support import _source_list
 from expo.workflow import _refuse_cross_product, retrieve_manuals
@@ -310,6 +311,12 @@ class ManualGroundingTest(unittest.TestCase):
         self.assertIn("docking plate", answer.direct_answer.lower())
         self.assertNotIn("CR2032", answer.direct_answer)
         self.assertNotIn("mix old and new", answer.direct_answer.lower())
+
+    def test_rank_skips_a_score_without_a_document(self) -> None:
+        docs = ["The heated seat warms until the sensor opens."]
+        metas = [{"filename": "Numi Homeowner Guide.pdf", "source_priority": 100}]
+        ordered = rank_manual_indexes(docs, metas, [1.5, 9.0], "The Numi seat is not heating.")
+        self.assertEqual(ordered, [0])
 
     def test_direct_answer_tap_reads_json_string(self) -> None:
         tap = DirectAnswerTap()
