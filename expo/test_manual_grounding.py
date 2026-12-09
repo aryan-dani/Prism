@@ -35,7 +35,11 @@ class ManualGroundingTest(unittest.TestCase):
             _Answer("The context does not contain troubleshooting for a heated seat that is not warming."),
         )
         self.assertFalse(answer.no_answer)
-        self.assertIn("Numi User-manual.pdf", answer.direct_answer)
+        self.assertTrue(
+            "Numi User-manual.pdf" in answer.direct_answer
+            or "Numi-1-1-Quick-Reference-Guide.pdf" in answer.direct_answer
+            or "Numi-K-3901-Homeowners-Guide-1411744-5.pdf" in answer.direct_answer
+        )
         self.assertIn("heated seat", answer.direct_answer.lower())
         self.assertNotIn("does not contain", answer.direct_answer.lower())
 
@@ -73,21 +77,22 @@ class ManualGroundingTest(unittest.TestCase):
         self.assertFalse(kept.no_answer)
         self.assertIn("clogged", kept.direct_answer.lower())
 
-    def test_sensate_file_has_no_install_steps(self) -> None:
+    def test_sensate_install_guide_seats_the_faucet(self) -> None:
         chunks = retrieve_manuals("How do I seat the Sensate faucet?")
         self.assertTrue(chunks)
         self.assertTrue(all("sensate" in str(chunk.metadata.get("filename") or "").lower() for chunk in chunks))
-        blob = "\n".join(chunk.text for chunk in chunks).lower()
-        self.assertNotIn("installation instructions", blob)
-        self.assertIn("firmware", blob)
+        blob = " ".join(" ".join(chunk.text.lower().split()) for chunk in chunks)
+        self.assertIn("thread the ring onto the shank", blob)
+        self.assertIn("washer contacts the underside of the sink", blob)
         answer = ground_manual_answer(
             "How do I seat the Sensate faucet?",
             chunks,
             _Answer("Turn the collar clockwise until the faucet seats."),
         )
-        self.assertTrue(answer.no_answer)
-        self.assertIn("Sensate Technical Reference Manual.docx", answer.direct_answer)
-        self.assertIn("does not include steps for seating or installing the faucet", answer.direct_answer)
+        self.assertFalse(answer.no_answer)
+        self.assertIn("Sensate-K-72218-Installation-and-Care-1276182-2.pdf", answer.direct_answer)
+        self.assertIn("thread the ring onto the shank", answer.direct_answer.lower())
+        self.assertIn("washer contacts the underside", answer.direct_answer.lower())
         self.assertNotIn("clockwise", answer.direct_answer.lower())
         self.assertTrue(answer.sources)
 

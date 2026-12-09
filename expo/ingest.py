@@ -22,8 +22,10 @@ UPLOADS = Path(
     r"\bc-7274f01a-a624-40ca-8c58-fcb1e2501ab2\files\uploads"
 )
 CORPUS = EXPO_ROOT / "corpus"
+PUBLIC = CORPUS / "public"
 INDEX = EXPO_ROOT / "index"
 PRISM_CHROMA = BACKEND / "data" / "chroma"
+PUBLIC_SUFFIXES = {".pdf", ".docx", ".md", ".txt", ".html"}
 
 FILES = (
     "SFCQuickStartGuide.pdf",
@@ -48,33 +50,70 @@ def _boot() -> None:
         raise SystemExit("refusing to index into Prism's chroma directory")
 
 
+def _public_catalog() -> dict[str, dict]:
+    manifest = PUBLIC / "manifest.json"
+    if not manifest.is_file():
+        return {}
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    return {item["filename"]: item for item in data.get("files", []) if item.get("filename")}
+
+
 def copy_corpus() -> list[Path]:
+    """Keep the original manuals, and index public files already in the corpus.
+
+    The Windows upload folder is optional. When a listed manual is already in
+    expo/corpus, a missing upload does not abort the rebuild.
+    """
     CORPUS.mkdir(parents=True, exist_ok=True)
     copied = []
     for name in FILES:
-        src = UPLOADS / name
-        if not src.is_file():
-            raise SystemExit(f"missing upload: {src}")
         dest = CORPUS / name
-        shutil.copy2(src, dest)
-        if dest.stat().st_size != src.stat().st_size:
-            raise SystemExit(f"copy size mismatch: {name}")
+        src = UPLOADS / name
+        if src.is_file():
+            shutil.copy2(src, dest)
+            if dest.stat().st_size != src.stat().st_size:
+                raise SystemExit(f"copy size mismatch: {name}")
+        if not dest.is_file():
+            raise SystemExit(f"missing corpus file: {dest}")
         copied.append(dest)
+    catalog = _public_catalog()
+    if PUBLIC.is_dir():
+        for path in sorted(PUBLIC.iterdir()):
+            if not path.is_file() or path.suffix.lower() not in PUBLIC_SUFFIXES:
+                continue
+            item = catalog.get(path.name, {})
+            if item.get("index") is False:
+                print(f"[expo] skip index: {path.name}", flush=True)
+                continue
+            copied.append(path)
     return copied
 
 
 def _meta(path: Path) -> dict:
     suffix = path.suffix.lower()
+    item = _public_catalog().get(path.name, {})
     manual = suffix in {".pdf", ".docx"}
-    return {
-        "title": path.stem,
-        "source_url": f"expo://corpus/{path.name}",
+    if "source_priority" in item:
+        priority = int(item["source_priority"])
+    else:
+        priority = 100 if manual else 20
+    if path.parent == PUBLIC:
+        source_url = f"expo://corpus/public/{path.name}"
+    else:
+        source_url = f"expo://corpus/{path.name}"
+    meta = {
+        "title": item.get("title") or path.stem,
+        "source_url": source_url,
         "filename": path.name,
         "domain": "customer_support",
         "source_kind": suffix.lstrip(".") or "text",
-        "source_priority": 100 if manual else 20,
-        "is_synthetic": not manual,
+        "source_priority": priority,
+        "is_synthetic": bool(item["is_synthetic"]) if "is_synthetic" in item else not manual,
     }
+    origin = str(item.get("source_url") or "").strip()
+    if origin:
+        meta["origin_url"] = origin
+    return meta
 
 
 def build_records(paths: list[Path]) -> list[dict]:
