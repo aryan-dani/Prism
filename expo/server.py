@@ -384,7 +384,7 @@ def tts_status():
 
 @app.post("/tts")
 def tts_speak(body: SpeakRequest):
-    """Kokoro on CPU. Leaves the showfloor chat model on the GPU."""
+    """Kokoro on the GPU PC CPU. Leaves dengcao/Qwen3-14B:Q5_K_M on the GPU."""
     from expo.tts import TtsError, synthesize_wav
 
     try:
