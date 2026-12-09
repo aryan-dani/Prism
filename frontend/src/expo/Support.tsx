@@ -615,11 +615,11 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
           ? 'Interrupted.'
           : awaitingToken
             ? 'Reading the manuals.'
-            : 'Tap Talk to start.'
+            : 'Hold Talk, then release to send.'
   const phase = listening
-    ? 'Listening… pause to send'
+    ? 'Listening… release to send'
     : speaking
-      ? 'Speaking… talk to interrupt'
+      ? 'Speaking… hold Talk to cut in'
       : awaitingToken
         ? 'Reading the manuals…'
         : ''
@@ -870,18 +870,20 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
             <button
               type="button"
               className={`voice-talk desk-talk${listening ? ' is-live' : ''}${speaking ? ' is-speaking' : ''}${voiceState === 'interrupted' ? ' is-interrupted' : ''}`}
-              aria-pressed={live || speaking}
-              aria-label={speaking ? 'Interrupt the reply' : live ? 'Stop live voice' : 'Start live voice'}
+              aria-pressed={listening}
+              aria-label="Hold to talk, release to send"
               disabled={!canListen}
-              onClick={() => {
-                if (speaking) speech?.interrupt()
-                else if (live) {
-                  queuedRef.current = null
-                  speech?.stop()
-                } else speech?.start()
+              onPointerDown={(event) => {
+                event.preventDefault()
+                const node = event.currentTarget
+                node.setPointerCapture(event.pointerId)
+                speech?.hold()
               }}
+              onPointerUp={() => speech?.release()}
+              onPointerCancel={() => speech?.release()}
+              onContextMenu={(event) => event.preventDefault()}
             >
-              Talk
+              {listening ? 'Release' : 'Hold to talk'}
             </button>
             <div className="voice-transcript" ref={voiceLogRef} aria-label="Voice transcript">
               {turns

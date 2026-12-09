@@ -1261,10 +1261,108 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  max-width: 40rem;
+  max-width: 52rem;
   min-height: 0;
   padding: clamp(1.35rem, 3.5vh, 2.25rem) 0 2.25rem;
   box-sizing: border-box;
+}
+
+.brief-title {
+  margin: 0.35rem 0 0.6rem;
+  font-family: var(--display);
+  font-size: clamp(2rem, 4vw, 2.8rem);
+  font-weight: 400;
+}
+
+.brief-lead {
+  max-width: 42rem;
+}
+
+.brief-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+  margin: 1.1rem 0 1.4rem;
+}
+
+.brief-card {
+  padding: 1.1rem 1.15rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel-strong);
+  box-shadow: var(--elev-1);
+}
+
+.brief-card h3 {
+  margin: 0.2rem 0 0.45rem;
+  font-family: var(--display);
+  font-size: 1.7rem;
+  font-weight: 400;
+}
+
+.brief-card p,
+.brief-card li {
+  color: var(--ink-soft);
+  line-height: 1.5;
+}
+
+.brief-card ul {
+  margin: 0.7rem 0 0;
+  padding-left: 1.1rem;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.brief-card code {
+  font-size: 0.86em;
+}
+
+.brief-bench {
+  margin-top: 2rem;
+}
+
+.brief-note {
+  max-width: 44rem;
+  margin: 0 0 0.8rem;
+  color: var(--ink-soft);
+  line-height: 1.5;
+}
+
+.brief-bench table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.brief-bench th,
+.brief-bench td {
+  text-align: left;
+  padding: 0.65rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.9rem;
+}
+
+.brief-bench th {
+  color: var(--accent);
+  font-size: 0.72rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.brief-bench tr:last-child td {
+  border-bottom: 0;
+}
+
+@media (max-width: 800px) {
+  .brief-grid {
+    grid-template-columns: 1fr;
+  }
+  .brief-bench {
+    overflow-x: auto;
+  }
 }
 
 .landing-hero-brand {

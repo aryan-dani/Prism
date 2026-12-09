@@ -53,6 +53,8 @@ export type LiveSpeech = {
   arm: () => number
   cancelSpeech: () => void
   speak: (text: string, startedAt: number, armed: number, finished?: boolean) => void
+  hold: () => void
+  release: () => void
   isArmed: (armed: number) => boolean
   isLive: () => boolean
   isSpeaking: () => boolean
@@ -77,6 +79,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   let queuedText = ''
   let finishHook: SpeechSynthesisUtterance | null = null
   let marked = false
+  let holding = false
   let localAudio: HTMLAudioElement | null = null
   let localObjectUrl: string | null = null
   let localAbort: AbortController | null = null
@@ -262,7 +265,6 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
               handlers.onStatus(`First spoken word in ${ms} ms`)
             }
           }, FIRST_WORD_MARK_MS)
-          void startVad(armed)
         }
         utter.onboundary = (event) => {
           if (event.name !== 'word' || marked || token !== armed) return
@@ -342,11 +344,9 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
               handlers.onStatus(`First spoken word in ${ms} ms · Kokoro`)
             }
           }, FIRST_WORD_MARK_MS)
-          void startVad(armed)
         }
         try {
           await audio.play()
-          ensureBarge(armed)
         } catch {
           haltLocalAudio()
           speakBrowser([clean], startedAt, armed, true, true)
@@ -394,9 +394,41 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     speakBrowser(parts, startedAt, armed, false, false)
   }
 
-  function ensureBarge(armed: number) {
-    if (bargeArmed === armed && stopBarge) return
-    watchBarge(armed)
+  /** Hold-to-talk. Automatic barge-in is off so playback does not stop on room noise. */
+  function ensureBarge(_armed: number) {
+    return
+  }
+
+  function hold() {
+    holding = true
+    live = true
+    handlers.onLive(true)
+    if (speaking) bump()
+    handlers.onStatus('Listening… release to send')
+    listen({ quiet: true })
+  }
+
+  function release() {
+    if (!holding) return
+    holding = false
+    const text = transcript.trim()
+    const started = voicedAt || performance.now()
+    live = false
+    handlers.onLive(false)
+    epoch += 1
+    listenGen += 1
+    clearEndpoint()
+    try {
+      recognition?.abort()
+    } catch {
+      /* ignore */
+    }
+    recognition = null
+    transcript = ''
+    handlers.onListening(false)
+    handlers.onHeard('')
+    if (text) handlers.onEndpoint(text, started)
+    else handlers.onStatus('Hold to talk')
   }
 
   function watchBarge(spokenArmed: number) {
@@ -497,6 +529,10 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
       const text = [kept, session].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim()
       transcript = text
       handlers.onHeard(text)
+      if (holding) {
+        voicedAt = performance.now()
+        return
+      }
       if (!shouldEndUtterance(text, spokenNow)) return
       voicedAt = performance.now()
       schedule()
@@ -517,6 +553,12 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     rec.onend = () => {
       if (epoch !== turn) return
       handlers.onListening(false)
+      if (holding && !speaking) {
+        window.setTimeout(() => {
+          if (holding && !speaking) listen({ quiet: true, keep: true })
+        }, LISTEN_RESTART_MS)
+        return
+      }
       if (!live || speaking) return
       if (!shouldEndUtterance(transcript.trim(), spokenNow)) {
         transcript = ''
@@ -524,7 +566,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
       }
       window.setTimeout(() => {
         if (epoch !== turn) return
-        if (live && !speaking) listen({ quiet: true, keep: true })
+        if (live && !speaking && !holding) listen({ quiet: true, keep: true })
       }, LISTEN_RESTART_MS)
     }
     try {
@@ -544,6 +586,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   }
 
   function dispose() {
+    holding = false
     live = false
     epoch += 1
     listenGen += 1
@@ -600,6 +643,8 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
       bump()
     },
     speak,
+    hold,
+    release,
     isArmed: (armed: number) => token === armed,
     isLive: () => live,
     isSpeaking: () => speaking,
