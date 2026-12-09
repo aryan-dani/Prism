@@ -692,7 +692,6 @@ export async function askExpoCaseStream(
   const decoder = new TextDecoder()
   let buffer = ''
   let doneResult: ExpoAskResult | null = null
-  let cached = false
   const consume = async (block: string) => {
     const event = /event:\s*(\S+)/.exec(block)?.[1]
     const data = block
@@ -702,28 +701,15 @@ export async function askExpoCaseStream(
       .join('\n')
     if (!event || !data) return
     const payload = JSON.parse(data) as { text?: string; cached?: boolean; message?: string } & ExpoAskResult
-    if (event === 'meta') {
-      cached = Boolean(payload.cached)
-      return
-    }
+    if (event === 'meta') return
     if (event === 'token' && payload.text) {
       handlers.onToken(payload.text)
-      if (!cached) await new Promise((resolve) => setTimeout(resolve, 24))
       return
     }
     if (event === 'replace') {
       const text = payload.text || ''
       handlers.onReady?.(text)
-      if (!cached && text.length > 24) {
-        let shown = ''
-        for (const piece of text.split(/(\s+)/)) {
-          shown += piece
-          handlers.onReplace(shown)
-          await new Promise((resolve) => setTimeout(resolve, 24))
-        }
-      } else {
-        handlers.onReplace(text)
-      }
+      handlers.onReplace(text)
       return
     }
     if (event === 'error') throw new Error(readableFailure(payload.message || '', 'The desk could not finish'))

@@ -1241,16 +1241,42 @@ a:focus-visible {
   position: sticky;
   top: 0;
   z-index: 20;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) auto minmax(12rem, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  margin: -1.1rem clamp(-1.25rem, -4vw, -3rem) 0;
-  padding: 0.85rem clamp(1.25rem, 4vw, 3rem);
-  background:
-    linear-gradient(180deg, rgba(243, 239, 230, 0.96), rgba(243, 239, 230, 0.88));
-  backdrop-filter: blur(10px);
-  border-bottom: 1px solid transparent;
+  gap: 1rem 1.5rem;
+  margin: 0;
+  padding: 0.95rem clamp(1.5rem, 3vw, 2.75rem);
+  background: #f3efe6;
+  border-bottom: 1px solid rgba(15, 92, 76, 0.22);
+  box-shadow: 0 8px 24px rgba(28, 36, 32, 0.04);
+}
+
+.landing-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.landing-brand .brand-mark {
+  font-size: 1.7rem;
+  line-height: 1;
+}
+
+.landing-brand small {
+  color: var(--accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.landing-nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
 }
 
 .landing-bar .brand-mark {
@@ -1261,11 +1287,10 @@ a:focus-visible {
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  max-width: 72rem;
-  margin: 0 auto;
+  max-width: none;
   width: 100%;
   min-height: 0;
-  padding: clamp(2rem, 5vh, 3.2rem) 0 2.5rem;
+  padding: clamp(2.2rem, 5vh, 3.4rem) clamp(1.5rem, 3vw, 2.75rem) 2.6rem;
   box-sizing: border-box;
 }
 
@@ -1415,7 +1440,27 @@ a:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
+  justify-self: end;
   gap: 0.35rem 0.5rem;
+}
+
+.voice-heard {
+  margin: 0.2rem 0 0;
+  max-width: 28rem;
+  text-align: center;
+  color: var(--ink-soft);
+  line-height: 1.45;
+}
+
+@media (max-width: 900px) {
+  .landing-bar,
+  .landing-footer {
+    grid-template-columns: 1fr;
+  }
+  .landing-nav,
+  .landing-bar-right {
+    justify-content: flex-start;
+  }
 }
 
 .system-map {
@@ -1657,7 +1702,8 @@ a:focus-visible {
   grid-template-columns: 1fr 1fr;
   gap: 0.7rem;
   margin-top: 1.5rem;
-  max-width: 44rem;
+  max-width: none;
+  width: 100%;
 }
 
 .product-choice {
@@ -1708,11 +1754,12 @@ a:focus-visible {
 }
 
 .landing-proof {
-  margin: 0 auto 3rem;
-  padding: 2.5rem 0 1rem;
+  margin: 0;
+  padding: 2.6rem clamp(1.5rem, 3vw, 2.75rem) 2rem;
   border-top: 1px solid var(--line);
-  max-width: 72rem;
+  max-width: none;
   width: 100%;
+  box-sizing: border-box;
 }
 
 .landing-stats {
@@ -1924,12 +1971,33 @@ a:focus-visible {
 }
 
 .landing-footer {
-  margin-top: 2rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--line);
-  font-size: 0.85rem;
-  color: var(--muted);
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 1fr;
+  gap: 1.5rem 2rem;
+  margin: 0;
+  padding: 1.8rem clamp(1.5rem, 3vw, 2.75rem) 2rem;
+  border-top: 1px solid rgba(15, 92, 76, 0.22);
+  background: #efeae1;
+  font-size: 0.92rem;
+  color: var(--ink-soft);
   line-height: 1.5;
+}
+
+.landing-footer h2 {
+  margin: 0 0 0.35rem;
+  font-family: var(--display);
+  font-size: 1.7rem;
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.landing-footer p {
+  margin: 0.2rem 0;
+}
+
+.landing-footer strong {
+  color: var(--accent);
+  font-weight: 750;
 }
 
 .landing-footer a {
@@ -1945,6 +2013,8 @@ a:focus-visible {
 .landing-bar-right {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  justify-self: end;
   gap: 0.5rem;
   flex-wrap: wrap;
 }

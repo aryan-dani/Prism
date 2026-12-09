@@ -113,6 +113,11 @@ function confidenceTone(confidence?: string | null): string {
   }
 }
 
+function isTicketRequest(text: string): boolean {
+  const heard = text.toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim()
+  return /\b(raise|open|file|create)\b/.test(heard) && /\bticket\b/.test(heard)
+}
+
 export default function Support({ warmNote, focusCaseId = null, onHome, onReview }: Props) {
   const [cases, setCases] = useState<ExpoCase[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -149,8 +154,8 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
   const thinkingRef = useRef<Record<string, boolean>>({})
   const queuedRef = useRef<{ message: string; startedAt: number } | null>(null)
   const sheetRef = useRef<HTMLDivElement>(null)
-  const voiceLogRef = useRef<HTMLDivElement>(null)
   const sendRef = useRef<(text: string, options?: { speak?: boolean; startedAt?: number }) => void>(() => {})
+  const raiseVoiceRef = useRef<(text: string, startedAt: number) => void>(() => {})
   const speechRef = useRef<LiveSpeech | null>(null)
   const streamingRef = useRef<Record<string, ExpoTurn | null>>({})
   const deletedRef = useRef<Set<string>>(new Set())
@@ -165,7 +170,13 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
       onLive: setLive,
       onStatus: setStatus,
       onFirstWord: setFirstWordMs,
-      onEndpoint: (text, startedAt) => sendRef.current(text, { speak: true, startedAt }),
+      onEndpoint: (text, startedAt) => {
+        if (isTicketRequest(text)) {
+          raiseVoiceRef.current(text, startedAt)
+          return
+        }
+        sendRef.current(text, { speak: true, startedAt })
+      },
     })
     speechRef.current = speech
     setCanListen(speech.canListen())
@@ -248,12 +259,6 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
     node.scrollTop = node.scrollHeight
   }, [turns, activePending, activeId])
 
-  useEffect(() => {
-    const node = voiceLogRef.current
-    if (!node || panel !== 'comms') return
-    node.scrollTop = node.scrollHeight
-  }, [turns, heard, panel, speaking, listening])
-
   function markThinking(id: string, value: boolean) {
     const next = { ...thinkingRef.current, [id]: value }
     thinkingRef.current = next
@@ -322,12 +327,12 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
     let streamed = ''
     let announced = ''
     const announce = (full: string, finished: boolean) => {
-      // Speak once when the reply is final. Streaming drafts re-start the same
-      // sentence ("Yes you can clea-" then "Yes you can clean") and sound broken.
-      if (!finished) return
       if (!options?.speak || activeIdRef.current !== sentId || !speech?.isArmed(armed)) return
+      if (announced) return
       const clean = spokenLead(readableManualText(full))
-      if (!clean || announced === clean) return
+      if (!clean) return
+      const sentenceReady = clean.length >= 12 && /[.!?]["')\]]*$/.test(clean)
+      if (!finished && !sentenceReady) return
       announced = clean
       speech.speak(clean, startedAt, armed, true)
     }
@@ -580,6 +585,26 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
       fileUrl: manualFileUrl(source.source_url),
       showFile: source.source_url.toLowerCase().endsWith('.pdf'),
     })
+  }
+
+  raiseVoiceRef.current = (_text, startedAt) => {
+    const speechNow = speechRef.current
+    const armed = speechNow?.arm() ?? 0
+    const say = (line: string) => speechNow?.speak(line, startedAt, armed, true)
+    const caseId = activeIdRef.current
+    const support = [...turns].reverse().find((turn) => turn.role === 'support' && !turn.error)
+    if (!caseId || !support || support.id.startsWith('local')) {
+      say('Ask a question on this case first. Then I can raise a ticket.')
+      return
+    }
+    void raiseExpoTicket(caseId, support.id, true)
+      .then((result) => {
+        acceptRef.current(result.conversation)
+        say(`Ticket ${result.ticket_id} is open. A specialist will follow up.`)
+      })
+      .catch((err: unknown) => {
+        say(err instanceof Error ? err.message : 'I could not raise a ticket.')
+      })
   }
 
   async function raise(turnId: string) {
@@ -885,47 +910,7 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
             >
               {listening ? 'Release' : 'Hold to talk'}
             </button>
-            <div className="voice-transcript" ref={voiceLogRef} aria-label="Voice transcript">
-              {turns
-                .filter((turn) => turn.text.trim())
-                .map((turn) => (
-                  <article key={turn.id} className={`voice-line ${turn.role === 'user' ? 'is-you' : 'is-desk'}`}>
-                    <span className="who">{turn.role === 'user' ? 'You' : 'Desk'}</span>
-                    {turn.role === 'user' ? (
-                      <p>{turn.text}</p>
-                    ) : (
-                      <AnswerView text={turn.text} canonical={turn.canonical} />
-                    )}
-                    {turn.role === 'support' && turn.sources && turn.sources.length > 0 && (
-                      <div className="desk-action-meta">
-                        {turn.sources.map((source) => {
-                          const label = manualChip(source)
-                          if (!label || label.includes('expo://')) return null
-                          return (
-                            <button
-                              type="button"
-                              className="chip source"
-                              key={source.source_url || label}
-                              onClick={() => void openManual(source, turn.text)}
-                            >
-                              {label}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )}
-                  </article>
-                ))}
-              {heard.trim() && (
-                <article className="voice-line is-you is-draft">
-                  <span className="who">You</span>
-                  <p>{heard}</p>
-                </article>
-              )}
-              {turns.length === 0 && !heard.trim() && (
-                <p className="voice-empty">The conversation will appear here as you talk.</p>
-              )}
-            </div>
+            {heard.trim() ? <p className="voice-heard">{heard}</p> : null}
             {firstWordMs !== null && (
               <p className="sr-only" data-first-word-ms={firstWordMs}>
                 First spoken word in {firstWordMs} ms.

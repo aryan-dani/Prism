@@ -20,8 +20,11 @@ export default function Landing({ user, onChoose, onLogout }: Props) {
   return (
     <div className="landing">
       <header className="landing-bar">
-        <div className="brand-mark">Prism</div>
-        <div className="landing-bar-right">
+        <div className="landing-brand">
+          <div className="brand-mark">Prism</div>
+          <small>Kohler · MITWPU</small>
+        </div>
+        <nav className="landing-nav" aria-label="Briefing">
           <a className="btn btn-ghost" href="#architecture">
             Architecture
           </a>
@@ -34,6 +37,8 @@ export default function Landing({ user, onChoose, onLogout }: Props) {
           <a className="btn btn-ghost" href="#benches">
             Benches
           </a>
+        </nav>
+        <div className="landing-bar-right">
           {user ? (
             <>
               <span className="role-badge" title={user.email}>
@@ -561,8 +566,8 @@ export default function Landing({ user, onChoose, onLogout }: Props) {
             <article className="brief-card">
               <h3>Voice</h3>
               <p>
-                Hold Talk, release to send. The reply is not cut off by room noise. Kokoro, voice af_heart,
-                speaks the finished lead once on the GPU box CPU. The 14B stays loaded.
+                Hold Talk, release to send. Say raise a ticket and the desk opens one, then confirms by voice.
+                Kokoro, voice af_heart, speaks the finished lead on the GPU box CPU. The 14B stays loaded.
               </p>
             </article>
             <article className="brief-card">
@@ -591,12 +596,33 @@ export default function Landing({ user, onChoose, onLogout }: Props) {
       </section>
 
       <footer className="landing-footer">
-        Built by Aryan Dani ·{' '}
-        <a href="https://www.aryandani.com" target="_blank" rel="noreferrer">
-          aryandani.com
-        </a>
-        {' · '}
-        MITWPU AI Research Lab, Track 3
+        <div>
+          <h2>Prism</h2>
+          <p>Two products. One structured answer. Five formats.</p>
+          <p>
+            Built by Aryan Dani ·{' '}
+            <a href="https://www.aryandani.com" target="_blank" rel="noreferrer">
+              aryandani.com
+            </a>
+          </p>
+          <p>MITWPU AI Research Lab, Track 3</p>
+        </div>
+        <div>
+          <p>
+            <strong>Mayhem</strong>
+          </p>
+          <p>UI localhost:8080</p>
+          <p>API 127.0.0.1:8000</p>
+          <p>Sign in as alex.employee@prism.local</p>
+        </div>
+        <div>
+          <p>
+            <strong>Expo</strong>
+          </p>
+          <p>Desk 127.0.0.1:5173</p>
+          <p>API 127.0.0.1:8095</p>
+          <p>Reviewer reviewer@prism.local</p>
+        </div>
       </footer>
     </div>
   )

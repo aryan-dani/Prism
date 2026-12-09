@@ -306,6 +306,9 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   }
 
   function speakLocalLead(clean: string, startedAt: number, armed: number) {
+    const abort = new AbortController()
+    localAbort = abort
+    const playback = speakExpoLead(clean, abort.signal)
     pauseListen()
     speaking = true
     marked = false
@@ -313,14 +316,13 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     spokenNow = clean
     handlers.onSpeaking(true)
     handlers.onStatus('Speaking with Kokoro…')
-    const abort = new AbortController()
-    localAbort = abort
-    void speakExpoLead(clean, abort.signal)
+    void playback
       .then(async (blob) => {
         if (token !== armed || abort.signal.aborted) return
         const url = URL.createObjectURL(blob)
         localObjectUrl = url
         const audio = new Audio(url)
+        audio.playbackRate = 1.18
         localAudio = audio
         audio.onended = () => {
           if (localObjectUrl === url) {
