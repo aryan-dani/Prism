@@ -323,7 +323,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
         const url = URL.createObjectURL(blob)
         localObjectUrl = url
         const audio = new Audio(url)
-        audio.playbackRate = 1.32
+        audio.playbackRate = 1.12
         audio.preload = 'auto'
         localAudio = audio
         audio.onended = () => {

@@ -3752,6 +3752,27 @@ a:focus-visible {
   color: var(--accent);
 }
 
+.voice-line .desk-action-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  width: 100%;
+  margin: 0.95rem 0 0;
+  padding: 0.8rem 0 0;
+  border-top: 1px solid rgba(15, 92, 76, 0.14);
+  box-sizing: border-box;
+}
+
+.voice-line .chip.source {
+  margin: 0;
+  padding: 0.48rem 0.9rem;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 92, 76, 0.28);
+  background: #eef4f0;
+  color: #0f5c4c;
+  box-shadow: none;
+}
+
 .voice-line p {
   margin: 0.2rem 0 0;
   font-size: 1.05rem;
