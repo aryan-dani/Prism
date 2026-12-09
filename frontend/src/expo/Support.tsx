@@ -151,6 +151,7 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
   const queuedRef = useRef<{ message: string; startedAt: number } | null>(null)
   const sheetRef = useRef<HTMLDivElement>(null)
   const sendRef = useRef<(text: string, options?: { speak?: boolean; startedAt?: number }) => void>(() => {})
+  const voiceLogRef = useRef<HTMLDivElement>(null)
   const raiseVoiceRef = useRef<(text: string, startedAt: number) => void>(() => {})
   const speechRef = useRef<LiveSpeech | null>(null)
   const streamingRef = useRef<Record<string, ExpoTurn | null>>({})
@@ -253,6 +254,12 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
     if (!node) return
     node.scrollTop = node.scrollHeight
   }, [turns, activePending, activeId])
+
+  useEffect(() => {
+    const node = voiceLogRef.current
+    if (!node || panel !== 'comms') return
+    node.scrollTop = node.scrollHeight
+  }, [turns, heard, panel, awaitingToken])
 
   useEffect(() => {
     if (panel !== 'comms') return
@@ -680,6 +687,7 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
   const composer = listening ? heard || draft : draft
   const speech = speechRef.current
   const activeCopy = active ? caseRowCopy(active) : null
+  const latestSupport = [...turns].reverse().find((turn) => turn.role === 'support' && !turn.error && !turn.id.startsWith('local'))
 
   return (
     <div className="desk">
@@ -922,7 +930,51 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
             >
               {listening ? 'Release' : 'Hold to talk'}
             </button>
+            <button
+              type="button"
+              className="desk-raise"
+              disabled={!latestSupport || raising !== null}
+              onClick={() => latestSupport && void raise(latestSupport.id)}
+            >
+              {raising && latestSupport && raising === latestSupport.id ? 'Raising…' : 'Raise a ticket'}
+            </button>
             {heard.trim() ? <p className="voice-heard">{heard}</p> : null}
+            <div className="voice-transcript" ref={voiceLogRef} aria-label="This case">
+              {turns
+                .filter((turn) => turn.text.trim())
+                .map((turn) => (
+                  <article key={turn.id} className={`voice-line ${turn.role === 'user' ? 'is-you' : 'is-desk'}`}>
+                    <span className="who">{turn.role === 'user' ? 'You' : 'Desk'}</span>
+                    {turn.role === 'user' || turn.error ? (
+                      <p>{turn.text}</p>
+                    ) : (
+                      <AnswerView text={turn.text} canonical={turn.canonical} />
+                    )}
+                    {turn.role === 'support' && !turn.error && turn.sources && turn.sources.length > 0 && (
+                      <div className="desk-action-meta">
+                        {turn.sources.map((source) => {
+                          const label = manualChip(source)
+                          if (!label || label.includes('expo://')) return null
+                          return (
+                            <button
+                              type="button"
+                              className="chip source"
+                              key={source.source_url || label}
+                              onClick={() => void openManual(source, turn.text)}
+                            >
+                              {label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </article>
+                ))}
+              {awaitingToken && <p className="voice-empty">Reading the manuals…</p>}
+              {turns.length === 0 && !heard.trim() && !awaitingToken && (
+                <p className="voice-empty">Earlier turns on this case stay here. Hold Talk to add the next one.</p>
+              )}
+            </div>
             {firstWordMs !== null && (
               <p className="sr-only" data-first-word-ms={firstWordMs}>
                 First spoken word in {firstWordMs} ms.
