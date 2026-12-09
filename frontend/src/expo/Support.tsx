@@ -21,6 +21,7 @@ import FormatPanel from '../mayhem/FormatPanel'
 import { readableFailure } from './failureText'
 import { createLiveSpeech, type LiveSpeech } from './liveSpeech'
 import { manualDisplayName } from './manualLabels'
+import PdfPreview from './PdfPreview'
 import { caseRowCopy, caseStatusLabel } from './queueCopy'
 import { EXPO_SUGGESTIONS } from './suggestions'
 
@@ -153,11 +154,9 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
     passage: string
     highlight: string
     fileUrl: string
-    previewSrc: string
     showFile: boolean
   } | null>(null)
 
-  const previewBlobRef = useRef<string | null>(null)
   const activeIdRef = useRef<string | null>(null)
   const revisions = useRef<Record<string, number>>({})
   const bodies = useRef<Record<string, ExpoCase>>({})
@@ -567,10 +566,6 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
   }
 
   function closeReader() {
-    if (previewBlobRef.current) {
-      URL.revokeObjectURL(previewBlobRef.current)
-      previewBlobRef.current = null
-    }
     setReader(null)
   }
 
@@ -591,29 +586,12 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
       setStatus('That reply did not keep a cited passage from the manual.')
       return
     }
-    const fileUrl = manualFileUrl(source.source_url)
-    const showFile = source.source_url.toLowerCase().endsWith('.pdf')
-    let previewSrc = showFile ? `${fileUrl}#view=FitH` : fileUrl
-    if (showFile) {
-      try {
-        const response = await fetch(fileUrl)
-        if (!response.ok) throw new Error('preview fetch failed')
-        const blob = await response.blob()
-        const typed = blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' })
-        if (previewBlobRef.current) URL.revokeObjectURL(previewBlobRef.current)
-        previewSrc = URL.createObjectURL(typed)
-        previewBlobRef.current = previewSrc
-      } catch {
-        previewSrc = `${fileUrl}#view=FitH`
-      }
-    }
     setReader({
       title: manualChip(source),
       passage,
       highlight,
-      fileUrl,
-      previewSrc,
-      showFile,
+      fileUrl: manualFileUrl(source.source_url),
+      showFile: source.source_url.toLowerCase().endsWith('.pdf'),
     })
   }
 
@@ -962,7 +940,7 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
               </div>
             </header>
             {reader.showFile ? (
-              <iframe className="manual-preview" title={reader.title} src={reader.previewSrc} />
+              <PdfPreview fileUrl={reader.fileUrl} title={reader.title} highlight={reader.highlight} />
             ) : (
               <p className="desk-note">This source is not a PDF preview.</p>
             )}
