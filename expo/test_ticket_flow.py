@@ -653,6 +653,19 @@ class TicketFlowTest(unittest.TestCase):
         self.assertIn("fan button", highlight.lower())
         self.assertIn(highlight, passage)
 
+    def test_cited_passage_prefers_english_over_spanish(self) -> None:
+        from expo.support import cited_passage
+
+        chunk = (
+            "[SFCQuickStartGuide.pdf]\n"
+            "Precaución. Mantenga presionado el botón del ventilador durante 3 segundos. "
+            "Caution. Hold the fan button for 3 seconds until the beep."
+        )
+        passage, highlight = cited_passage(chunk, "hold the fan button for 3 seconds until the beep")
+        self.assertIn("Hold the fan button", highlight)
+        self.assertNotIn("Mantenga", highlight)
+        self.assertIn(highlight, passage)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -558,12 +558,13 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
   async function openManual(source: ExpoSource, hint: string) {
     let passage = source.passage || ''
     let highlight = source.highlight || ''
-    if (!passage) {
-      try {
-        const found = await fetchManualPassage(source.source_url, hint)
-        passage = found.passage || ''
-        highlight = found.highlight || ''
-      } catch (err) {
+    // Refresh the English sentence the answer used so the PDF jumps to that line.
+    try {
+      const found = await fetchManualPassage(source.source_url, hint || passage || highlight)
+      if (found.passage) passage = found.passage
+      if (found.highlight) highlight = found.highlight
+    } catch (err) {
+      if (!passage) {
         setStatus(err instanceof Error ? err.message : 'That manual did not keep a cited passage.')
         return
       }

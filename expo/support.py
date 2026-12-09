@@ -182,24 +182,53 @@ def _words(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]{4,}", (text or "").lower()))
 
 
+_SPANISH_HINT = re.compile(
+    r"\b(el|la|los|las|una|unos|unas|para|por|con|que|del|está|están|instalación|"
+    r"garantía|precaución|español|segundos|mantenga|presione|batería|limpia|"
+    r"ventana|sensor|grifo)\b|[¿¡ñ]",
+    re.IGNORECASE,
+)
+_ENGLISH_HINT = re.compile(
+    r"\b(the|and|with|from|for|hold|press|replace|battery|warranty|caution|"
+    r"seconds|until|clean|sensor|faucet|toilet|window|remote)\b",
+    re.IGNORECASE,
+)
+
+
+def _english_score(text: str) -> int:
+    """Positive favors English copy; bilingual manuals often print Spanish first."""
+    body = text or ""
+    return len(_ENGLISH_HINT.findall(body)) - (2 * len(_SPANISH_HINT.findall(body)))
+
+
 def _sentences(text: str) -> list[str]:
     flat = re.sub(r"\s+", " ", text or "").strip()
     return [part.strip() for part in re.findall(r"[^.!?]+[.!?]", flat) if len(part.strip()) > 24]
 
 
 def cited_passage(chunk_text: str, hint: str) -> tuple[str, str]:
-    """A window of the retrieved chunk, and one sentence from that chunk to mark."""
+    """A window of the retrieved chunk, and one English sentence from that chunk to mark."""
     body = re.sub(r"^\[[^\]]+\]\s*", "", chunk_text or "").strip()
     flat = re.sub(r"\s+", " ", body).strip()
     sentences = _sentences(flat)
     highlight = ""
     if sentences:
         hint_words = _words(hint)
-        ranked = sorted(sentences, key=lambda sentence: len(_words(sentence) & hint_words), reverse=True)
-        if hint_words and len(_words(ranked[0]) & hint_words) >= 2:
-            highlight = ranked[0]
+        ranked = sorted(
+            sentences,
+            key=lambda sentence: (
+                len(_words(sentence) & hint_words),
+                _english_score(sentence),
+                len(sentence),
+            ),
+            reverse=True,
+        )
+        english = [sentence for sentence in ranked if _english_score(sentence) >= 0]
+        pool = english or ranked
+        if hint_words and len(_words(pool[0]) & hint_words) >= 2:
+            highlight = pool[0]
         else:
-            highlight = sentences[0]
+            highlight = pool[0]
     if highlight and highlight in flat:
         start = max(0, flat.find(highlight) - 320)
         end = min(len(flat), flat.find(highlight) + len(highlight) + 320)
