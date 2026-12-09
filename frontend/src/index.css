@@ -2398,9 +2398,9 @@ a:focus-visible {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 0.55rem;
   overflow: auto;
-  padding-right: 0.15rem;
+  padding: 0.2rem 0.35rem 0.55rem 0.1rem;
   scrollbar-gutter: stable;
 }
 
@@ -2410,24 +2410,25 @@ a:focus-visible {
   align-items: stretch;
   gap: 0.45rem;
   min-width: 0;
-  padding: 0.35rem 0.4rem 0.35rem 0.25rem;
+  padding: 0.4rem 0.45rem 0.4rem 0.3rem;
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius);
   background: var(--panel-strong);
-  box-shadow: 0 1px 0 rgba(28, 36, 32, 0.03);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+  box-shadow: var(--elev-1);
+  overflow: hidden;
+  isolation: isolate;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
   animation: desk-row-in 0.34s ease both;
 }
 
 .desk-case-row:hover {
   border-color: var(--line-strong);
-  box-shadow: 0 8px 22px rgba(28, 36, 32, 0.06);
-  transform: translateY(-1px);
+  box-shadow: var(--elev-2);
 }
 
 .desk-case-row.is-active {
   border-color: rgba(15, 92, 76, 0.45);
-  box-shadow: 0 0 0 2px rgba(15, 92, 76, 0.12);
+  box-shadow: 0 0 0 2px rgba(15, 92, 76, 0.12), var(--elev-1);
 }
 
 .desk-case-row.is-active .desk-case-link,
@@ -2473,8 +2474,8 @@ a:focus-visible {
   min-width: 0;
   width: 100%;
   text-align: left;
-  padding: 0.45rem 0.5rem;
-  border-radius: var(--radius-sm);
+  padding: 0.5rem 0.55rem;
+  border-radius: calc(var(--radius) - 6px);
   border: 1px solid transparent;
   background: transparent;
   color: inherit;
@@ -3139,6 +3140,7 @@ a:focus-visible {
   border: 1px solid var(--line);
   background: var(--panel-strong);
   box-shadow: var(--elev-1);
+  overflow: hidden;
 }
 
 .voice-line.is-you {
@@ -3310,6 +3312,7 @@ a:focus-visible {
   border: 1px solid var(--line);
   background: var(--panel-strong);
   box-shadow: var(--elev-1);
+  overflow: hidden;
 }
 
 .desk-entry.customer .desk-bubble {
