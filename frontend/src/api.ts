@@ -627,7 +627,7 @@ export function fetchManualPassage(sourceUrl: string, hint: string) {
 }
 
 export function manualFileUrl(sourceUrl: string): string {
-  return `/expo-api/manuals/file?source_url=${encodeURIComponent(sourceUrl)}`
+  return expoUrl(`/manuals/file?source_url=${encodeURIComponent(sourceUrl)}`)
 }
 
 export function getExpoConfig() {

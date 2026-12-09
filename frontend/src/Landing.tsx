@@ -180,6 +180,15 @@ export default function Landing({ user, onChoose, onLogout }: Props) {
         </div>
 
         <div className="brief-bench">
+          <p className="section-label">Mayhem model bench on the laptop</p>
+          <p className="brief-note">
+            Twelve golden questions on an 8 GB card. Locked generator is qwen2.5:7b-instruct: 100% schema,
+            74% fact recall, 67% finance exactness, 6.4 s, 5143 MB. Routing on 40 questions is 92.1% accurate
+            with 100% hit@5. The stress run is 39 pass, 0 partial, 0 fail.
+          </p>
+        </div>
+
+        <div className="brief-bench">
           <p className="section-label">Expo model bench on the 5080</p>
           <p className="brief-note">
             Measured alone, think off, 4096 context. A tag replaces the baseline only when the support

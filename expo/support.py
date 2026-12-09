@@ -120,10 +120,17 @@ def _lead_only(text: str) -> str:
             continue
         kept.append(piece)
     lead = re.sub(r"\s+", " ", " ".join(kept)).strip()
-    parts = [part.strip() for part in re.findall(r"[^.!?]+[.!?]?", lead) if part.strip()]
+    # A filename period (Guide.pdf) is not the end of a sentence.
+    shielded = re.sub(
+        r"\.(pdf|docx?|html?|md|txt)\b",
+        lambda match: "\x01" + match.group(1),
+        lead,
+        flags=re.IGNORECASE,
+    )
+    parts = [part.strip() for part in re.findall(r"[^.!?]+[.!?]?", shielded) if part.strip()]
     if len(parts) > 2:
-        lead = " ".join(parts[:2]).strip()
-    return lead
+        shielded = " ".join(parts[:2]).strip()
+    return shielded.replace("\x01", ".")
 
 
 def _tighten_answer(answer) -> None:

@@ -289,7 +289,6 @@ def _answer(question: str, chunks: list, model: str, on_token=None, on_replace=N
                 model=model,
                 messages=messages,
                 format="json",
-                think=False,
                 options=options,
                 keep_alive=keep_alive_value(),
             )
