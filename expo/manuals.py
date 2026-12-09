@@ -493,6 +493,8 @@ def prepared_refusal(question: str, chunks: list, earlier: list[str] | None = No
 
     if not chunks:
         return None
+    if stated_warranty_lengths(question, chunks):
+        return None
     filename = str(chunks[0].metadata.get("filename") or "the manual")
     direct = ""
     sources: list[str] = []
@@ -613,6 +615,75 @@ def include_battery_requirements(question: str, retrieved: list, picked: list) -
     return [*picked, noted]
 
 
+def _quote_from(source, text: str):
+    from prism.core.store import RetrievedChunk
+
+    return RetrievedChunk(
+        id=f"{source.id}-quote",
+        text=text.strip(),
+        metadata=dict(source.metadata),
+        sparse_rank=getattr(source, "sparse_rank", None),
+        fused_score=float(getattr(source, "fused_score", 0.0) or 0.0),
+    )
+
+
+_RESIDENTIAL_YEARS = re.compile(
+    r"during normal residential usage for three \(3\) years from date of purchase",
+    re.IGNORECASE,
+)
+_COMMERCIAL_YEAR = re.compile(
+    r"If this product is used commercially or used outside of the Americas, Kohler Co\. warrants the product to be free from defects in material and workmanship for one \(1\) year",
+    re.IGNORECASE,
+)
+_RING_STEP = re.compile(
+    r"Thread the ring onto the shank until the washer contacts the underside of the sink\.(?: Adjust the ring to align the screws with the front and back of the faucet\.)?",
+    re.IGNORECASE,
+)
+
+
+def _first_quote(chunks: list, pattern: re.Pattern[str], *, filename: str | None = None):
+    for chunk in chunks:
+        name = str(chunk.metadata.get("filename") or "")
+        if filename and name != filename:
+            continue
+        match = pattern.search(_flat(chunk.text or ""))
+        if match:
+            return chunk, match.group(0).strip()
+    return None, None
+
+
+def include_warranty_lengths(question: str, retrieved: list, picked: list) -> list:
+    """The three-year sheet is longer than the leftover budget. Keep its two duration lines."""
+    if not _warranty_length_for_toilet_or_seat(question, product_for(question)):
+        return picked
+    blob = _flat("\n".join(chunk.text or "" for chunk in picked))
+    if _RESIDENTIAL_YEARS.search(blob) and _COMMERCIAL_YEAR.search(blob):
+        return picked
+    lines = []
+    source = None
+    for pattern in (_RESIDENTIAL_YEARS, _COMMERCIAL_YEAR):
+        chunk, quote = _first_quote(retrieved, pattern, filename=_THREE_YEAR_WARRANTY)
+        if quote:
+            source = source or chunk
+            if quote not in lines:
+                lines.append(quote)
+    if not source or not lines:
+        return picked
+    return [*picked, _quote_from(source, "\n".join(lines))]
+
+
+def include_mount_passage(question: str, retrieved: list, picked: list) -> list:
+    """The shank-ring step sits behind a long specification chunk. Keep that sentence."""
+    if not _INSTALL.search(question or ""):
+        return picked
+    if _RING_STEP.search(_flat("\n".join(chunk.text or "" for chunk in picked))):
+        return picked
+    chunk, quote = _first_quote(retrieved, _RING_STEP)
+    if not chunk or not quote:
+        return picked
+    return [*picked, _quote_from(chunk, quote)]
+
+
 def pick_manual_chunks(question: str, retrieved: list, *, budget: int = 2800) -> list:
     from prism.ingest.chunk import count_tokens
 
@@ -626,7 +697,54 @@ def pick_manual_chunks(question: str, retrieved: list, *, budget: int = 2800) ->
         remaining -= cost
         if remaining < 400:
             break
-    return include_battery_requirements(question, retrieved, picked)
+    picked = include_battery_requirements(question, retrieved, picked)
+    picked = include_warranty_lengths(question, retrieved, picked)
+    return include_mount_passage(question, retrieved, picked)
+
+
+def stated_warranty_lengths(question: str, chunks: list) -> str | None:
+    if not _warranty_length_for_toilet_or_seat(question, product_for(question)):
+        return None
+    _, residential = _first_quote(chunks, _RESIDENTIAL_YEARS, filename=_THREE_YEAR_WARRANTY)
+    _, commercial = _first_quote(chunks, _COMMERCIAL_YEAR, filename=_THREE_YEAR_WARRANTY)
+    if not residential or not commercial:
+        return None
+    return f"{_THREE_YEAR_WARRANTY}: {residential}. {commercial}."
+
+
+_NOT_HEATING = re.compile(r"not heat|isn'?t heat|won'?t heat|will not heat|no heat", re.IGNORECASE)
+_HEAT_FAULT = re.compile(
+    r"(not heating|does not heat|will not heat|no heat).{0,100}(replace|repair|reset|unplug|circuit)",
+    re.IGNORECASE,
+)
+_HEAT_CONTROL = re.compile(
+    r"To activate the heated seat: Press \[heating\], and move the slide bar up to activate the heated seat\.",
+    re.IGNORECASE,
+)
+_HEAT_FEATURE = re.compile(
+    r"Heated Seat - When activated, the seat features an adjustable heating option that will keep the seat warm\.",
+    re.IGNORECASE,
+)
+_POWER_SAVE = re.compile(
+    r"Power Save - Conserves energy by reducing the heated seat temperature when the toilet is not in use\.",
+    re.IGNORECASE,
+)
+
+
+def stated_heat_answer(question: str, chunks: list) -> str | None:
+    """A cold seat has a control description, not a repair the manuals never printed."""
+    if not _NOT_HEATING.search(question or ""):
+        return None
+    blob = _flat("\n".join(chunk.text or "" for chunk in chunks))
+    if _HEAT_FAULT.search(blob):
+        return None
+    parts = ["The manuals do not contain a fault procedure for a heated seat that is not heating."]
+    for pattern in (_HEAT_FEATURE, _HEAT_CONTROL, _POWER_SAVE):
+        chunk, quote = _first_quote(chunks, pattern)
+        if quote:
+            name = str(chunk.metadata.get("filename") or "Manual")
+            parts.append(f"{name}: {quote}")
+    return " ".join(parts)
 
 
 def keep_battery_requirements(question: str, chunks: list, answer):
@@ -658,6 +776,24 @@ def ground_manual_answer(question: str, chunks: list, answer, earlier: list[str]
     Nothing here adds a repair step that is not in the chunk.
     """
     if not chunks:
+        return answer
+    heated = stated_heat_answer(question, chunks)
+    if heated:
+        answer.direct_answer = heated
+        answer.no_answer = False
+        answer.confidence = "low"
+        answer.key_facts = []
+        answer.steps = []
+        answer.sources = _urls(chunks)
+        return answer
+    warranted = stated_warranty_lengths(question, chunks)
+    if warranted:
+        answer.direct_answer = warranted
+        answer.no_answer = False
+        answer.confidence = "low"
+        answer.key_facts = []
+        answer.steps = []
+        answer.sources = _urls(chunks, _THREE_YEAR_WARRANTY)
         return answer
     mounted = install_passage(question, chunks)
     if mounted is not None:

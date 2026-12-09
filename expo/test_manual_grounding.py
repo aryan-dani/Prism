@@ -9,6 +9,7 @@ from pathlib import Path
 from expo.manuals import (
     DirectAnswerTap,
     ground_manual_answer,
+    install_passage,
     pick_manual_chunks,
     prepared_refusal,
     product_for,
@@ -53,7 +54,8 @@ class ManualGroundingTest(unittest.TestCase):
             or "Numi-K-3901-Homeowners-Guide-1411744-5.pdf" in answer.direct_answer
         )
         self.assertIn("heated seat", answer.direct_answer.lower())
-        self.assertNotIn("does not contain", answer.direct_answer.lower())
+        self.assertIn("do not contain a fault procedure", answer.direct_answer.lower())
+        self.assertNotIn("replace the", answer.direct_answer.lower())
 
     def test_power_save_quotes_the_feature_not_the_power_button(self) -> None:
         question = "What does Power Save do on the Numi toilet?"
@@ -115,6 +117,46 @@ class ManualGroundingTest(unittest.TestCase):
         refused = _refuse_cross_product("The Numi seat is not heating.", answer, chunks)
         self.assertTrue(refused.no_answer)
         self.assertNotIn("CR2032", refused.direct_answer)
+
+    def test_warranty_length_keeps_residential_and_commercial_terms(self) -> None:
+        question = "What is the residential warranty length for an intelligent toilet?"
+        chosen = pick_manual_chunks(question, retrieve_manuals(question))
+        blob = " ".join(chunk.text for chunk in chosen)
+        self.assertIn("normal residential usage for three (3) years", blob)
+        self.assertIn("used commercially or used outside of the Americas", blob)
+        self.assertIn("one (1) year", blob)
+        self.assertTrue(
+            any(
+                chunk.metadata.get("filename") == "Kohler-Intelligent-Toilet-and-C3-Three-Year-Limited-Warranty.pdf"
+                for chunk in chosen
+            )
+        )
+        self.assertIsNone(prepared_refusal(question, chosen))
+        answer = ground_manual_answer(question, chosen, _Answer("Numi User-manual.pdf does not say that.", no_answer=True))
+        self.assertIn("three (3) years", answer.direct_answer)
+        self.assertIn("normal residential", answer.direct_answer.lower())
+        self.assertIn("one (1) year", answer.direct_answer)
+        self.assertIn("outside of the Americas", answer.direct_answer)
+        self.assertIn("commercially", answer.direct_answer.lower())
+        self.assertNotIn("does not say that", answer.direct_answer.lower())
+
+    def test_sensate_mount_keeps_the_ring_and_washer(self) -> None:
+        question = "How do I mount or seat a Sensate faucet?"
+        chosen = pick_manual_chunks(question, retrieve_manuals(question))
+        blob = " ".join(" ".join(chunk.text.split()) for chunk in chosen).lower()
+        self.assertIn("thread the ring onto the shank", blob)
+        self.assertIn("washer contacts the underside of the sink", blob)
+        mounted = install_passage(question, chosen)
+        self.assertIsNotNone(mounted)
+        self.assertIn("washer contacts the underside", mounted[1].lower())
+        answer = ground_manual_answer(
+            question,
+            chosen,
+            _Answer("Fasten the solenoid bracket with two screws.", no_answer=False),
+        )
+        self.assertIn("thread the ring onto the shank", answer.direct_answer.lower())
+        self.assertIn("washer contacts the underside of the sink", answer.direct_answer.lower())
+        self.assertNotIn("solenoid", answer.direct_answer.lower())
 
     def test_three_year_warranty_pdf_is_inside_the_answer_window(self) -> None:
         question = "What is the residential warranty length for the intelligent toilet?"
