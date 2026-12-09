@@ -1317,18 +1317,57 @@ a:focus-visible {
   font-size: 0.86em;
 }
 
+.brief-block,
 .brief-bench {
-  margin-top: 2rem;
+  margin-top: 2.4rem;
 }
 
-.brief-note {
-  max-width: 44rem;
-  margin: 0 0 0.8rem;
+.arch-svg {
+  width: 100%;
+  height: auto;
+  margin: 0.4rem 0 0.8rem;
+  background: #f7f4ee;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.arch-svg rect {
+  fill: #faf7f1;
+  stroke: #0f5c4c;
+  stroke-width: 1.5;
+}
+
+.arch-svg path {
+  fill: none;
+  stroke: #0f5c4c;
+  stroke-width: 1.5;
+}
+
+.arch-svg text {
+  fill: #1c2420;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.arch-svg text.arch-sub {
+  fill: #0f5c4c;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.arch-steps {
+  margin: 0.4rem 0 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.55rem;
+}
+
+.arch-steps li {
   color: var(--ink-soft);
-  line-height: 1.5;
+  line-height: 1.45;
 }
 
-.brief-bench table {
+.landing-proof table {
   width: 100%;
   border-collapse: collapse;
   background: var(--panel-strong);
@@ -1337,23 +1376,39 @@ a:focus-visible {
   overflow: hidden;
 }
 
-.brief-bench th,
-.brief-bench td {
+.landing-proof th,
+.landing-proof td {
   text-align: left;
   padding: 0.65rem 0.75rem;
   border-bottom: 1px solid var(--line);
-  font-size: 0.9rem;
+  font-size: 0.88rem;
+  vertical-align: top;
 }
 
-.brief-bench th {
+.landing-proof th {
   color: var(--accent);
   font-size: 0.72rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
-.brief-bench tr:last-child td {
+.landing-proof tr:last-child td {
   border-bottom: 0;
+}
+
+.landing-bar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem 0.5rem;
+}
+
+.brief-note {
+  max-width: 44rem;
+  margin: 0 0 0.8rem;
+  color: var(--ink-soft);
+  line-height: 1.5;
 }
 
 @media (max-width: 800px) {
@@ -1540,8 +1595,8 @@ a:focus-visible {
 }
 
 .landing-domain.domain-finance { box-shadow: inset 0 3px 0 #c45c26; }
-.landing-domain.domain-customer_support { box-shadow: inset 0 3px 0 #2a6f97; }
-.landing-domain.domain-privacy { box-shadow: inset 0 3px 0 #6b4c9a; }
+.landing-domain.domain-customer_support { box-shadow: inset 0 3px 0 #1a4a3e; }
+.landing-domain.domain-privacy { box-shadow: inset 0 3px 0 #a8894a; }
 .landing-domain.domain-legal { box-shadow: inset 0 3px 0 #8a4b12; }
 .landing-domain.domain-uploaded {
   background: #f7efdc;
