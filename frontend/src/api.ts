@@ -654,6 +654,7 @@ export async function askExpoCaseStream(
   handlers: {
     onToken: (text: string) => void
     onReplace: (text: string) => void
+    onReady?: (text: string) => void
   },
 ): Promise<ExpoAskResult> {
   const url = expoUrl(`/conversations/${id}/ask/stream`)
@@ -695,6 +696,7 @@ export async function askExpoCaseStream(
     }
     if (event === 'replace') {
       const text = payload.text || ''
+      handlers.onReady?.(text)
       if (!cached && text.length > 24) {
         let shown = ''
         for (const piece of text.split(/(\s+)/)) {

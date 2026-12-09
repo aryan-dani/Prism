@@ -7,6 +7,9 @@
  *
  * The 675 ms path is ENDPOINT_MS (450) and then sentence 0 queued on the next
  * turn. FIRST_WORD_MARK_MS only reports onstart. It does not delay speak().
+ * An idle synthesis queue speaks on this turn. Rate 1 and pitch 1 stay on the
+ * voice's own pace, after the voice is chosen, so Chrome does not drift into
+ * slow motion.
  */
 
 import {
@@ -15,13 +18,18 @@ import {
   LISTEN_RESTART_MS,
   VAD_ARM_MS,
   armPlaybackMeter,
+  endpointDecision,
   freshPlaybackMeter,
   pickEnglishVoice,
+  playbackIsAudible,
   samplePlaybackMeter,
+  shouldEndUtterance,
   shouldStopForSpeech,
+  speakDelayMs,
+  speakingProsody,
   speechRecognitionCtor,
-  splitSentences,
   transcriptOf,
+  unsentSentences,
   type SpeechRecognitionLike,
 } from './liveVoice'
 
@@ -44,7 +52,7 @@ export type LiveSpeech = {
   clearEndpoint: () => void
   arm: () => number
   cancelSpeech: () => void
-  speak: (text: string, startedAt: number, armed: number) => void
+  speak: (text: string, startedAt: number, armed: number, finished?: boolean) => void
   isArmed: (armed: number) => boolean
   isLive: () => boolean
   isSpeaking: () => boolean
@@ -55,6 +63,7 @@ export type LiveSpeech = {
 export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   let recognition: SpeechRecognitionLike | null = null
   let epoch = 0
+  let listenGen = 0
   let token = 0
   let live = false
   let speaking = false
@@ -63,6 +72,11 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   let voicedAt = 0
   let stopVad: (() => void) | null = null
   let stopBarge: (() => void) | null = null
+  let bargeArmed = 0
+  let spokenNow = ''
+  let queuedText = ''
+  let finishHook: SpeechSynthesisUtterance | null = null
+  let marked = false
 
   function clearEndpoint() {
     if (endpointTimer !== null) {
@@ -79,6 +93,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   function haltBarge() {
     stopBarge?.()
     stopBarge = null
+    bargeArmed = 0
   }
 
   function haltVad() {
@@ -88,6 +103,9 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
 
   function bump(): number {
     token += 1
+    queuedText = ''
+    finishHook = null
+    marked = false
     window.speechSynthesis?.cancel()
     speaking = false
     handlers.onSpeaking(false)
@@ -95,9 +113,9 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     return token
   }
 
-  function pauseListen() {
+  function pauseListen(keepTimer = false) {
     epoch += 1
-    clearEndpoint()
+    if (!keepTimer) clearEndpoint()
     try {
       recognition?.abort()
     } catch {
@@ -110,9 +128,20 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   function finishSpeaking(armed: number) {
     if (token !== armed) return
     speaking = false
+    finishHook = null
     handlers.onSpeaking(false)
     haltVad()
     if (live) listen()
+  }
+
+  function applyProsody(utter: SpeechSynthesisUtterance) {
+    const prosody = speakingProsody()
+    const voice = pickEnglishVoice()
+    utter.lang = voice?.lang || 'en-IN'
+    if (voice) utter.voice = voice
+    utter.rate = prosody.rate
+    utter.pitch = prosody.pitch
+    utter.volume = prosody.volume
   }
 
   async function startVad(armed: number) {
@@ -121,7 +150,11 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     let stream: MediaStream
     try {
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: {
+          echoCancellation: { ideal: true },
+          noiseSuppression: { ideal: true },
+          autoGainControl: { ideal: false },
+        },
       })
     } catch {
       return
@@ -144,7 +177,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     source.connect(analyser)
     const bins = new Float32Array(analyser.fftSize)
     const meter = freshPlaybackMeter()
-    const opened = performance.now()
+    let armAt = 0
     let raf = 0
     let stopped = false
     const shutdown = () => {
@@ -162,7 +195,14 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
       let sum = 0
       for (let i = 0; i < bins.length; i++) sum += bins[i] * bins[i]
       const rms = Math.sqrt(sum / bins.length)
-      if (performance.now() - opened < VAD_ARM_MS) {
+      if (armAt === 0) {
+        if (!playbackIsAudible(rms)) {
+          raf = window.requestAnimationFrame(tick)
+          return
+        }
+        armAt = performance.now()
+      }
+      if (performance.now() - armAt < VAD_ARM_MS) {
         armPlaybackMeter(meter, rms)
         raf = window.requestAnimationFrame(tick)
         return
@@ -177,56 +217,108 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     raf = window.requestAnimationFrame(tick)
   }
 
-  function speak(text: string, startedAt: number, armed: number) {
-    if (armed !== token) return
-    if (!window.speechSynthesis) return
-    const parts = splitSentences(text)
-    if (parts.length === 0) return
-    pauseListen()
-    speaking = true
-    handlers.onSpeaking(true)
-    window.speechSynthesis.cancel()
-    const voice = pickEnglishVoice()
-    let marked = false
-    const mark = (at: number) => {
-      if (marked || token !== armed) return
-      marked = true
-      const ms = Math.max(0, Math.round(at - startedAt))
-      handlers.onFirstWord(ms)
-      handlers.onStatus(`First spoken word in ${ms} ms`)
+  function hookFinish(utter: SpeechSynthesisUtterance, armed: number) {
+    if (finishHook && finishHook !== utter) {
+      finishHook.onend = null
+      finishHook.onerror = null
     }
-    const utters = parts.map((sentence, index) => {
+    finishHook = utter
+    utter.onend = () => finishSpeaking(armed)
+    utter.onerror = () => finishSpeaking(armed)
+  }
+
+  function buildUtters(parts: string[], startedAt: number, armed: number, lead: boolean) {
+    return parts.map((sentence, index) => {
       const utter = new SpeechSynthesisUtterance(sentence)
-      utter.lang = 'en-IN'
-      utter.rate = 1
-      if (voice) utter.voice = voice
-      if (index === 0) {
+      applyProsody(utter)
+      if (lead && index === 0) {
         utter.onstart = () => {
           const at = performance.now()
-          window.setTimeout(() => mark(at), FIRST_WORD_MARK_MS)
+          window.setTimeout(() => {
+            if (!marked && token === armed) {
+              marked = true
+              const ms = Math.max(0, Math.round(at - startedAt))
+              handlers.onFirstWord(ms)
+              handlers.onStatus(`First spoken word in ${ms} ms`)
+            }
+          }, FIRST_WORD_MARK_MS)
           void startVad(armed)
         }
         utter.onboundary = (event) => {
-          if (event.name === 'word') mark(performance.now())
+          if (event.name !== 'word' || marked || token !== armed) return
+          marked = true
+          const ms = Math.max(0, Math.round(performance.now() - startedAt))
+          handlers.onFirstWord(ms)
+          handlers.onStatus(`First spoken word in ${ms} ms`)
         }
-      }
-      if (index === parts.length - 1) {
-        utter.onend = () => finishSpeaking(armed)
-        utter.onerror = () => finishSpeaking(armed)
       }
       return utter
     })
-    window.setTimeout(() => {
-      if (token !== armed) return
-      window.speechSynthesis.resume()
-      for (const utter of utters) window.speechSynthesis.speak(utter)
-    }, 0)
-    watchBarge(text, armed)
   }
 
-  function watchBarge(spoken: string, armed: number) {
+  function enqueue(utters: SpeechSynthesisUtterance[], armed: number, restart: boolean) {
+    const synth = window.speechSynthesis
+    if (!synth || utters.length === 0) return
+    hookFinish(utters[utters.length - 1], armed)
+    if (!restart) {
+      if (token !== armed) return
+      if (synth.paused) synth.resume()
+      for (const utter of utters) synth.speak(utter)
+      return
+    }
+    const queueBusy = synth.speaking || synth.pending
+    if (queueBusy) synth.cancel()
+    const delay = speakDelayMs(queueBusy)
+    const run = () => {
+      if (token !== armed) return
+      if (synth.paused) synth.resume()
+      for (const utter of utters) synth.speak(utter)
+    }
+    if (delay > 0) window.setTimeout(run, delay)
+    else run()
+  }
+
+  function speak(text: string, startedAt: number, armed: number, finished = false) {
+    if (armed !== token) return
+    const synth = window.speechSynthesis
+    if (!synth) return
+    const clean = text.replace(/\s+/g, ' ').trim()
+    if (!clean) return
+    const rewrite = Boolean(queuedText) && !clean.startsWith(queuedText) && !queuedText.startsWith(clean)
+    if (rewrite && finishHook) {
+      finishHook.onend = null
+      finishHook.onerror = null
+      finishHook = null
+      haltMeter()
+    }
+    const base = rewrite ? '' : queuedText
+    const parts = unsentSentences(base, clean, rewrite ? true : finished)
+    spokenNow = clean
+    if (parts.length === 0) return
+    const starting = !speaking || rewrite
+    queuedText = `${base} ${parts.join(' ')}`.replace(/\s+/g, ' ').trim()
+    if (starting) {
+      pauseListen()
+      speaking = true
+      if (rewrite) marked = false
+      handlers.onSpeaking(true)
+      enqueue(buildUtters(parts, startedAt, armed, true), armed, true)
+      ensureBarge(armed)
+      return
+    }
+    enqueue(buildUtters(parts, startedAt, armed, false), armed, false)
+    ensureBarge(armed)
+  }
+
+  function ensureBarge(armed: number) {
+    if (bargeArmed === armed && stopBarge) return
+    watchBarge(armed)
+  }
+
+  function watchBarge(spokenArmed: number) {
     stopBarge?.()
     stopBarge = null
+    bargeArmed = 0
     const Ctor = speechRecognitionCtor()
     if (!Ctor) return
     const rec = new Ctor()
@@ -234,9 +326,9 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     rec.interimResults = true
     rec.lang = 'en-IN'
     rec.onresult = (event) => {
-      if (token !== armed || !speaking) return
+      if (token !== spokenArmed || !speaking) return
       const heard = transcriptOf(event.results)
-      if (!shouldStopForSpeech(heard, spoken)) return
+      if (!shouldStopForSpeech(heard, spokenNow)) return
       try {
         rec.abort()
       } catch {
@@ -248,13 +340,14 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
       /* empty, no-speech, and aborted events are not an interrupt */
     }
     rec.onend = () => {
-      if (token !== armed || !speaking || !live) return
+      if (token !== spokenArmed || !speaking || !live) return
       window.setTimeout(() => {
-        if (token === armed && speaking) watchBarge(spoken, armed)
+        if (token === spokenArmed && speaking) watchBarge(spokenArmed)
       }, LISTEN_RESTART_MS)
     }
     try {
       rec.start()
+      bargeArmed = spokenArmed
       stopBarge = () => {
         try {
           rec.abort()
@@ -264,17 +357,23 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
       }
     } catch {
       stopBarge = null
+      bargeArmed = 0
     }
   }
 
-  function listen(options?: { quiet?: boolean }) {
+  function listen(options?: { quiet?: boolean; keep?: boolean }) {
     if (!live || speaking) return
+    const keep = Boolean(options?.keep)
+    const kept = keep ? transcript : ''
+    const keptVoicedAt = voicedAt
+    if (!keep) listenGen += 1
+    const gen = listenGen
+    pauseListen(keep)
+    const turn = epoch
+    transcript = kept
+    voicedAt = keep ? keptVoicedAt : performance.now()
     const Ctor = speechRecognitionCtor()
     if (!Ctor) return
-    pauseListen()
-    const turn = epoch
-    transcript = ''
-    voicedAt = performance.now()
     const rec = new Ctor()
     recognition = rec
     rec.continuous = true
@@ -282,22 +381,41 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     rec.lang = 'en-IN'
     const schedule = () => {
       clearEndpoint()
+      const scheduledGen = gen
       endpointTimer = window.setTimeout(() => {
-        if (epoch !== turn) return
+        if (listenGen !== scheduledGen || !live || speaking) return
         const text = transcript.trim()
-        if (text.length < 2) return
+        const decision = endpointDecision({
+          heard: text,
+          spoken: spokenNow,
+          recognitionEnded: false,
+          silenceMs: ENDPOINT_MS,
+        })
+        if (decision !== 'commit') return
+        epoch += 1
+        listenGen += 1
         transcript = ''
+        try {
+          recognition?.abort()
+        } catch {
+          /* ignore */
+        }
+        recognition = null
+        handlers.onListening(false)
         handlers.onHeard('')
         handlers.onEndpoint(text, voicedAt)
       }, ENDPOINT_MS)
     }
     rec.onresult = (event) => {
       if (epoch !== turn) return
-      const text = transcriptOf(event.results)
+      const session = transcriptOf(event.results)
+      if (!session) return
+      const text = [kept, session].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim()
       transcript = text
-      voicedAt = performance.now()
       handlers.onHeard(text)
-      if (text.length >= 2) schedule()
+      if (!shouldEndUtterance(text, spokenNow)) return
+      voicedAt = performance.now()
+      schedule()
     }
     rec.onerror = (event) => {
       if (epoch !== turn) return
@@ -316,17 +434,13 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
       if (epoch !== turn) return
       handlers.onListening(false)
       if (!live || speaking) return
-      const pending = transcript.trim()
-      if (pending.length >= 2) {
-        clearEndpoint()
+      if (!shouldEndUtterance(transcript.trim(), spokenNow)) {
         transcript = ''
-        handlers.onHeard('')
-        handlers.onEndpoint(pending, voicedAt)
-        return
+        clearEndpoint()
       }
       window.setTimeout(() => {
         if (epoch !== turn) return
-        if (live && !speaking) listen()
+        if (live && !speaking) listen({ quiet: true, keep: true })
       }, LISTEN_RESTART_MS)
     }
     try {
@@ -348,6 +462,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   function dispose() {
     live = false
     epoch += 1
+    listenGen += 1
     clearEndpoint()
     try {
       recognition?.abort()
@@ -357,6 +472,8 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     recognition = null
     haltVad()
     token += 1
+    queuedText = ''
+    spokenNow = ''
     window.speechSynthesis?.cancel()
   }
 
@@ -369,8 +486,9 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
         return
       }
       const unlock = new SpeechSynthesisUtterance(' ')
+      applyProsody(unlock)
       unlock.volume = 0
-      window.speechSynthesis?.resume()
+      if (window.speechSynthesis?.paused) window.speechSynthesis.resume()
       window.speechSynthesis?.speak(unlock)
       window.speechSynthesis?.getVoices()
       live = true

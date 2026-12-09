@@ -47,3 +47,155 @@ test('sustained input above the playback floor stops playback', () => {
   assert.equal(stopped, false)
   assert.equal(voice.samplePlaybackMeter(meter, loud), true)
 })
+
+const reply = 'Clean the spray wand with hot water.'
+
+test('a misheard echo does not stop playback', () => {
+  assert.equal(
+    voice.shouldStopForSpeech(
+      'press and hold the position icon to clean the spray one',
+      'Press and hold the Position icon to clean the spray wand with hot water.',
+    ),
+    false,
+  )
+})
+
+test('brief noise does not stop playback or end the utterance', () => {
+  for (const noise of ['uh', 'hmm', 'ah', 'ah the']) {
+    assert.equal(voice.shouldStopForSpeech(noise, reply), false)
+    assert.equal(voice.shouldEndUtterance(noise, reply), false)
+  }
+})
+
+test('empty audio and echo do not end his utterance', () => {
+  const spoken = 'Press and hold the Position icon to clean the spray wand with hot water.'
+  assert.equal(voice.shouldEndUtterance('', spoken), false)
+  assert.equal(voice.shouldEndUtterance('   ', spoken), false)
+  assert.equal(
+    voice.shouldEndUtterance('press and hold the position icon to clean the spray wand', spoken),
+    false,
+  )
+})
+
+test('a recognizer restart does not end his utterance early', () => {
+  const heard = 'please stop talking now'
+  assert.equal(
+    voice.endpointDecision({ heard, spoken: reply, recognitionEnded: true, silenceMs: 0 }),
+    'wait',
+  )
+  assert.equal(
+    voice.endpointDecision({
+      heard,
+      spoken: reply,
+      recognitionEnded: true,
+      silenceMs: voice.ENDPOINT_MS - 1,
+    }),
+    'wait',
+  )
+  assert.equal(
+    voice.endpointDecision({ heard: '', spoken: reply, recognitionEnded: true, silenceMs: 5_000 }),
+    'wait',
+  )
+  assert.equal(
+    voice.endpointDecision({ heard: 'uh', spoken: reply, recognitionEnded: false, silenceMs: 5_000 }),
+    'wait',
+  )
+})
+
+test('a real sentence commits only after the silence window', () => {
+  const heard = 'please stop talking now'
+  assert.equal(
+    voice.endpointDecision({
+      heard,
+      spoken: reply,
+      recognitionEnded: false,
+      silenceMs: voice.ENDPOINT_MS - 1,
+    }),
+    'wait',
+  )
+  assert.equal(
+    voice.endpointDecision({ heard, spoken: reply, recognitionEnded: false, silenceMs: voice.ENDPOINT_MS }),
+    'commit',
+  )
+})
+
+test('the playback gate stays well above the measured floor', () => {
+  assert.equal(voice.VAD_GATE_MIN, 0.1)
+  assert.equal(voice.VAD_GATE_MARGIN, 0.08)
+  assert.equal(voice.VAD_GATE_RATIO, 2)
+  assert.equal(voice.VAD_HOT_FRAMES, 16)
+  assert.equal(voice.VAD_CALM_RESET, 8)
+  assert.equal(voice.PLAYBACK_HEARD_RMS, 0.04)
+  assert.equal(voice.playbackGate(0), voice.VAD_GATE_MIN)
+  assert.equal(voice.playbackGate(0.2), 0.4)
+  assert.ok(voice.playbackGate(0.2) >= 0.2 * voice.VAD_GATE_RATIO)
+  assert.equal(voice.playbackIsAudible(0.02), false)
+  assert.equal(voice.playbackIsAudible(0.08), true)
+})
+
+test('room noise and a brief burst do not stop playback', () => {
+  const meter = voice.freshPlaybackMeter()
+  voice.armPlaybackMeter(meter, 0.03)
+  const gate = voice.playbackGate(meter.floor)
+  const room = meter.floor + 0.02
+  assert.ok(room < gate)
+  for (let i = 0; i < voice.VAD_HOT_FRAMES + 8; i++) {
+    assert.equal(voice.samplePlaybackMeter(meter, room), false)
+  }
+  const burst = gate + 0.05
+  for (let i = 0; i < Math.floor(voice.VAD_HOT_FRAMES / 2); i++) {
+    assert.equal(voice.samplePlaybackMeter(meter, burst), false)
+  }
+  for (let i = 0; i < voice.VAD_CALM_RESET; i++) {
+    assert.equal(voice.samplePlaybackMeter(meter, room), false)
+  }
+  for (let i = 0; i < Math.floor(voice.VAD_HOT_FRAMES / 2); i++) {
+    assert.equal(voice.samplePlaybackMeter(meter, burst), false)
+  }
+})
+
+test('a syllable gap still lets sustained speech stop playback', () => {
+  const meter = voice.freshPlaybackMeter()
+  voice.armPlaybackMeter(meter, 0.04)
+  const loud = voice.playbackGate(meter.floor) + 0.05
+  for (let i = 0; i < 10; i++) assert.equal(voice.samplePlaybackMeter(meter, loud), false)
+  for (let i = 0; i < 4; i++) assert.equal(voice.samplePlaybackMeter(meter, meter.floor), false)
+  let stopped = false
+  for (let i = 0; i < 6; i++) stopped = voice.samplePlaybackMeter(meter, loud)
+  assert.equal(stopped, true)
+})
+
+test('speech rate and pitch are a normal voice and playback does not lead in', () => {
+  assert.equal(voice.SPEECH_RATE, 1)
+  assert.equal(voice.SPEECH_PITCH, 1)
+  assert.equal(voice.SPEECH_VOLUME, 1)
+  assert.equal(voice.SPEAK_START_MS, 40)
+  assert.equal(voice.speakDelayMs(false), 0)
+  assert.equal(voice.speakDelayMs(true), 40)
+  assert.ok(voice.SPEAK_START_MS < voice.FIRST_WORD_MARK_MS)
+  assert.deepEqual(voice.speakingProsody(), { rate: 1, pitch: 1, volume: 1 })
+  assert.equal(voice.ENDPOINT_MS, 450)
+})
+
+test('a local voice is used so playback does not wait on a remote engine', () => {
+  const remote = voice.chooseEnglishVoice([
+    { lang: 'en-IN', localService: false, name: 'Google en-IN' },
+    { lang: 'en-US', localService: true, name: 'Microsoft Aria' },
+    { lang: 'hi-IN', localService: true, name: 'Microsoft Swara' },
+  ])
+  assert.equal(remote?.name, 'Microsoft Aria')
+  const localIndia = voice.chooseEnglishVoice([
+    { lang: 'en-US', localService: true, name: 'Microsoft Aria' },
+    { lang: 'en-IN', localService: true, name: 'Microsoft Neerja' },
+  ])
+  assert.equal(localIndia?.name, 'Microsoft Neerja')
+})
+
+test('sentence 0 is speakable before the rest of the reply arrives', () => {
+  assert.deepEqual(voice.completeSentences('Clean the wand. The seal is', false), ['Clean the wand.'])
+  assert.deepEqual(voice.unsentSentences('', 'Clean the wand. The seal is', false), ['Clean the wand.'])
+  assert.deepEqual(voice.unsentSentences('Clean the wand.', 'Clean the wand. The seal is bad.', true), [
+    'The seal is bad.',
+  ])
+  assert.deepEqual(voice.unsentSentences('Clean the wand. The seal is bad.', 'Clean the wand.', true), [])
+})

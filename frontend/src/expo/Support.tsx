@@ -315,6 +315,16 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
       ])
     }
     let streamed = ''
+    let announced = ''
+    const announce = (full: string, finished: boolean) => {
+      if (!options?.speak || activeIdRef.current !== sentId || !speech?.isArmed(armed)) return
+      const clean = full.replace(/\s+/g, ' ').trim()
+      if (!clean) return
+      if (announced === clean && !finished) return
+      if (announced.startsWith(clean) && announced !== clean) return
+      announced = clean
+      speech.speak(clean, startedAt, armed, finished)
+    }
     const showToken = (next: string, replace = false) => {
       streamed = replace ? next : streamed + next
       const partial: ExpoTurn = {
@@ -331,8 +341,15 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
     }
     try {
       const result = await askExpoCaseStream(sentId, message, {
-        onToken: (delta) => showToken(delta),
-        onReplace: (text) => showToken(text, true),
+        onToken: (delta) => {
+          showToken(delta)
+          announce(streamed, false)
+        },
+        onReplace: (text) => {
+          showToken(text, true)
+          announce(streamed, false)
+        },
+        onReady: (text) => announce(text, true),
       })
       epochRef.current += 1
       streamingRef.current[sentId] = null
@@ -342,9 +359,7 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
         if (result.turn.offer_ticket) setStatus('The manuals do not cover that. You can raise a ticket.')
         else setStatus('Answered from the manuals')
       }
-      if (options?.speak && activeIdRef.current === sentId && speech?.isArmed(armed)) {
-        speech.speak(result.turn.text, startedAt, armed)
-      }
+      announce(result.turn.text, true)
     } catch (err) {
       epochRef.current += 1
       streamingRef.current[sentId] = null

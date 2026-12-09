@@ -11,14 +11,66 @@ export const ENDPOINT_MS = 450
 export const FIRST_WORD_MARK_MS = 200
 
 export const LISTEN_RESTART_MS = 180
+
 /** Measure the speaker leak before any barge-in gate is armed. */
 export const VAD_ARM_MS = 280
-/** About 200 ms of input that is clearly louder than playback. */
-export const VAD_HOT_FRAMES = 12
+
+/**
+ * Sustained speech at 60 fps, about 270 ms.
+ * A click or a brief noise burst is shorter than this and must not stop her.
+ */
+export const VAD_HOT_FRAMES = 16
+
+/**
+ * Quiet frames that abandon a burst.
+ * A gap between syllables is shorter, so real speech still adds up.
+ */
+export const VAD_CALM_RESET = 8
+
+/** Room noise under this has not started playback, so it cannot train the floor. */
+export const PLAYBACK_HEARD_RMS = 0.04
+
+/** Lowest gate. A little room noise sits under it. */
+export const VAD_GATE_MIN = 0.1
+
+/** Added to the measured floor so the gate stays well above it. */
+export const VAD_GATE_MARGIN = 0.08
+
+/** The gate is at least twice the measured floor. */
+export const VAD_GATE_RATIO = 2
+
+/**
+ * Normal adult pace. 1 is the voice's own rate.
+ * Anything under 1 plays in slow motion.
+ */
+export const SPEECH_RATE = 1
+
+/** Normal adult pitch. 1 is the voice's own pitch. */
+export const SPEECH_PITCH = 1
+
+export const SPEECH_VOLUME = 1
+
+/**
+ * Chrome drops speak() in the same turn as cancel().
+ * This gap is only used when the queue was busy. An idle queue speaks immediately.
+ */
+export const SPEAK_START_MS = 40
 
 export function playbackGate(floor: number): number {
   const baseline = Number.isFinite(floor) ? Math.max(0, floor) : 0.02
-  return Math.max(0.055, baseline + 0.045, baseline * 1.45)
+  return Math.max(VAD_GATE_MIN, baseline + VAD_GATE_MARGIN, baseline * VAD_GATE_RATIO)
+}
+
+export function playbackIsAudible(rms: number): boolean {
+  return Number.isFinite(rms) && rms >= PLAYBACK_HEARD_RMS
+}
+
+export function speakDelayMs(queueBusy: boolean): number {
+  return queueBusy ? SPEAK_START_MS : 0
+}
+
+export function speakingProsody(): { rate: number; pitch: number; volume: number } {
+  return { rate: SPEECH_RATE, pitch: SPEECH_PITCH, volume: SPEECH_VOLUME }
 }
 
 export type PlaybackMeter = {
@@ -36,15 +88,15 @@ export function armPlaybackMeter(meter: PlaybackMeter, rms: number): void {
   if (Number.isFinite(rms)) meter.floor = Math.max(meter.floor, rms)
 }
 
-/** True only after enough frames in a row sit clearly above the measured floor. */
+/** True only after enough frames in a row sit well above the measured floor. */
 export function samplePlaybackMeter(meter: PlaybackMeter, rms: number): boolean {
-  if (rms > playbackGate(meter.floor)) {
+  if (Number.isFinite(rms) && rms > playbackGate(meter.floor)) {
     meter.hot += 1
     meter.calm = 0
     return meter.hot >= VAD_HOT_FRAMES
   }
   meter.calm += 1
-  if (meter.calm > 3) meter.hot = 0
+  if (meter.calm >= VAD_CALM_RESET) meter.hot = 0
   return false
 }
 
@@ -69,15 +121,46 @@ export function isSpokenEcho(heard: string, spoken: string): boolean {
   if (heardWords.length === 0) return true
   const spokenWords = new Set(spokenNorm.split(' '))
   const novel = heardWords.filter((word) => !spokenWords.has(word))
-  if (novel.some((word) => word.length >= 4)) return false
+  if (novel.length === 0) return true
+  // One substituted word inside a long echo is still her voice.
+  if (novel.length === 1 && heardWords.length >= 5) return true
+  // Several words she did not say are a different sentence.
   if (novel.length >= 2) return false
+  // A short command such as "stop" is him.
+  if (novel.length === 1 && novel[0].length >= 4 && heardWords.length <= 3) return false
   return true
 }
 
-/** Real speech interrupts. Echo of the reply and empty recognition do not. */
+/**
+ * Real speech interrupts. Empty audio, echo of the reply, and brief noise do not.
+ * The same rule decides when his own utterance is ready to send.
+ */
 export function shouldStopForSpeech(heard: string, spoken: string): boolean {
   if (!isClearSpeech(heard)) return false
   return !isSpokenEcho(heard, spoken)
+}
+
+export function shouldEndUtterance(heard: string, spoken: string): boolean {
+  return shouldStopForSpeech(heard, spoken)
+}
+
+export type EndpointDecision = 'wait' | 'commit'
+
+/**
+ * Recognition ending is not silence. Empty audio, echo, and brief noise never commit.
+ * A real sentence commits only after ENDPOINT_MS of quiet.
+ */
+export function endpointDecision(input: {
+  heard: string
+  spoken: string
+  recognitionEnded: boolean
+  silenceMs: number
+}): EndpointDecision {
+  if (!shouldEndUtterance(input.heard, input.spoken)) return 'wait'
+  // onend passes silenceMs 0. That restart is not his pause, so it does not commit.
+  if (input.recognitionEnded && input.silenceMs < ENDPOINT_MS) return 'wait'
+  if (input.silenceMs < ENDPOINT_MS) return 'wait'
+  return 'commit'
 }
 
 export type SpeechResultRow = {
@@ -113,6 +196,35 @@ export function splitSentences(text: string): string[] {
   return sentences.length > 0 ? sentences : [clean]
 }
 
+/** Sentences that are safe to speak. The unfinished tail waits until the reply is done. */
+export function completeSentences(text: string, finished: boolean): string[] {
+  const parts = splitSentences(text)
+  if (parts.length === 0) return []
+  if (finished) return parts
+  const trimmed = text.replace(/\s+/g, ' ').trim()
+  if (/[.!?]["')\]]*$/.test(trimmed)) return parts
+  return parts.slice(0, -1)
+}
+
+/** Sentences not already queued. A shorter prefix is the typewriter catching up, not new speech. */
+export function unsentSentences(queued: string, text: string, finished: boolean): string[] {
+  const spoken = queued.replace(/\s+/g, ' ').trim()
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (!clean) return []
+  if (spoken && (spoken === clean || spoken.startsWith(clean))) return []
+  const ready = completeSentences(clean, finished)
+  if (!spoken) return ready
+  if (!clean.startsWith(spoken)) return completeSentences(clean, true)
+  const pending: string[] = []
+  let acc = ''
+  for (const part of ready) {
+    acc = `${acc} ${part}`.trim()
+    if (spoken.startsWith(acc)) continue
+    pending.push(part)
+  }
+  return pending
+}
+
 export function transcriptOf(results: ArrayLike<SpeechResultRow>): string {
   let text = ''
   for (let i = 0; i < results.length; i++) {
@@ -121,11 +233,24 @@ export function transcriptOf(results: ArrayLike<SpeechResultRow>): string {
   return text.replace(/\s+/g, ' ').trim()
 }
 
-export function pickEnglishVoice(): SpeechSynthesisVoice | null {
-  const voices = window.speechSynthesis?.getVoices() ?? []
+export type VoiceChoice = {
+  lang: string
+  localService?: boolean
+  name?: string
+}
+
+/** A local voice starts immediately. A remote voice waits on the network and sounds late. */
+export function chooseEnglishVoice<T extends VoiceChoice>(voices: readonly T[]): T | null {
+  const english = voices.filter((voice) => voice.lang.toLowerCase().startsWith('en'))
+  const local = english.filter((voice) => voice.localService)
+  const pool = local.length > 0 ? local : english
   return (
-    voices.find((voice) => voice.lang.toLowerCase() === 'en-in') ??
-    voices.find((voice) => voice.lang.toLowerCase().startsWith('en')) ??
+    pool.find((voice) => voice.lang.toLowerCase() === 'en-in') ??
+    pool.find((voice) => voice.lang.toLowerCase().startsWith('en')) ??
     null
   )
+}
+
+export function pickEnglishVoice(): SpeechSynthesisVoice | null {
+  return chooseEnglishVoice(window.speechSynthesis?.getVoices() ?? [])
 }
