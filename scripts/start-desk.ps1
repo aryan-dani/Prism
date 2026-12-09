@@ -381,12 +381,33 @@ exit 0
         $sshTarget,
         "powershell.exe -NoProfile -NonInteractive -Command -"
     )
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    $warmOutput = @($remote | & $ssh.Source @sshArgs 2>&1)
-    $code = $LASTEXITCODE
-    $ErrorActionPreference = $previous
-    $text = ($warmOutput | ForEach-Object { "$_" }) -join "`n"
+    # Piping the script to ssh makes Windows PowerShell prepend a UTF-8 BOM.
+    # Remote PowerShell then treats U+FEFF as part of the first command.
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    $stdin = $utf8.GetBytes($remote.TrimStart([char]0xFEFF))
+    $quoted = foreach ($arg in $sshArgs) {
+        if ($arg -match '[\s"]') { '"' + ($arg -replace '"', '\"') + '"' } else { $arg }
+    }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $ssh.Source
+    $psi.Arguments = ($quoted -join " ")
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    $proc.StandardInput.BaseStream.Write($stdin, 0, $stdin.Length)
+    $proc.StandardInput.Close()
+    $outTask = $proc.StandardOutput.ReadToEndAsync()
+    $errTask = $proc.StandardError.ReadToEndAsync()
+    $proc.WaitForExit()
+    $outTask.Wait()
+    $errTask.Wait()
+    $code = $proc.ExitCode
+    $text = (($outTask.Result + "`n" + $errTask.Result).Trim())
     if ($code -ne 0 -or $text -notmatch "WARM_OK qwen3\.5:9b-q4_K_M") {
         Fail ("SSH or Ollama warm failed (exit " + $code + "). The model was not loaded. " + $text)
     }
