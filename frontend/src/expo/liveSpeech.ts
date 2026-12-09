@@ -22,6 +22,7 @@ import {
   freshPlaybackMeter,
   pickEnglishVoice,
   playbackIsAudible,
+  kokoroSpeech,
   samplePlaybackMeter,
   shouldEndUtterance,
   shouldStopForSpeech,
@@ -308,7 +309,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   function speakLocalLead(clean: string, startedAt: number, armed: number) {
     const abort = new AbortController()
     localAbort = abort
-    const playback = speakExpoLead(clean, abort.signal)
+    const playback = speakExpoLead(kokoroSpeech(clean), abort.signal)
     pauseListen()
     speaking = true
     marked = false
@@ -322,7 +323,8 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
         const url = URL.createObjectURL(blob)
         localObjectUrl = url
         const audio = new Audio(url)
-        audio.playbackRate = 1.18
+        audio.playbackRate = 1.32
+        audio.preload = 'auto'
         localAudio = audio
         audio.onended = () => {
           if (localObjectUrl === url) {

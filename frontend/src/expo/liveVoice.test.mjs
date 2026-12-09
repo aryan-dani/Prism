@@ -196,6 +196,10 @@ test('a natural English voice beats a flat local desktop robot', () => {
   assert.equal(natural?.name, 'Microsoft Aria Online (Natural)')
 })
 
+test('kokoro speech splits a slurred can open a', () => {
+  assert.equal(voice.kokoroSpeech('Yes you can open a ticket.'), 'Yes you can, open, a ticket.')
+})
+
 test('spoken reply skips the repeated step list', () => {
   const heard = voice.spokenLead(
     'Install a CR2032 battery.\n\nRemove the cover.\nInstall the battery.',

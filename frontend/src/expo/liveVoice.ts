@@ -275,6 +275,23 @@ export function spokenLead(text: string): string {
   return lead.replace(/\s+/g, ' ').trim() || (text || '').replace(/\s+/g, ' ').trim()
 }
 
+/**
+ * Shape the lead for Kokoro. Split glued words, pause between phrases,
+ * and separate short words it slurs, such as "can open a".
+ */
+export function kokoroSpeech(text: string): string {
+  let line = (text || '').replace(/\s+/g, ' ').trim()
+  if (!line) return ''
+  line = line.replace(/([a-z])([A-Z])/g, '$1 $2')
+  line = line.replace(/([A-Za-z])(\d)/g, '$1 $2').replace(/(\d)([A-Za-z])/g, '$1 $2')
+  line = line.replace(/\bgonna\b/gi, 'going to').replace(/\bwanna\b/gi, 'want to')
+  line = line.replace(/\bcan\s+(open|raise|file|use|see|get|make|take|read|hold|clean)\b/gi, 'can, $1')
+  line = line.replace(/\b(open|raise|file|use|see|get|make|take|read|hold|clean)\s+(a|an)\b/gi, '$1, $2')
+  line = line.replace(/\s+(and|but|so|then)\s+/gi, ', $1 ')
+  line = line.replace(/\s+,/g, ',').replace(/,{2,}/g, ',').replace(/\s{2,}/g, ' ').trim()
+  return line
+}
+
 export function pickEnglishVoice(): SpeechSynthesisVoice | null {
   return chooseEnglishVoice(window.speechSynthesis?.getVoices() ?? [])
 }
