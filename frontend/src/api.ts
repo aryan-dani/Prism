@@ -700,7 +700,12 @@ export async function askExpoCaseStream(
       .map((line) => line.slice(5).trimStart())
       .join('\n')
     if (!event || !data) return
-    const payload = JSON.parse(data) as { text?: string; cached?: boolean; message?: string } & ExpoAskResult
+    let payload: { text?: string; cached?: boolean; message?: string } & ExpoAskResult
+    try {
+      payload = JSON.parse(data) as { text?: string; cached?: boolean; message?: string } & ExpoAskResult
+    } catch {
+      throw new Error('Expo desk sent a broken update.')
+    }
     if (event === 'meta') return
     if (event === 'token' && payload.text) {
       handlers.onToken(payload.text)

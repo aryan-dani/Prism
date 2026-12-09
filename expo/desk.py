@@ -551,6 +551,8 @@ def ask_in_conversation(conversation_id: str, message: str, on_token=None, on_re
         "at": _now(),
     }
     with LOCK:
+        if conversation_id in IN_FLIGHT:
+            raise DeskError(409, "This case is already answering. Wait for that reply.")
         state = _load_state()
         conv = _require(state, conversation_id)
         conv["turns"].append(user_turn)

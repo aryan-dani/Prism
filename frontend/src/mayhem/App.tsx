@@ -280,11 +280,11 @@ export default function App({
   }
 
   async function loadSession(id: string, knownList?: SessionSummary[]) {
-    setActiveId(id)
     setPanel(null)
     setStatus('Loading conversation…')
     try {
       const detail = await getSession(id)
+      setActiveId(id)
       setMessages(turnsToMessages(detail.turns))
       setUploads(detail.uploaded_docs ?? [])
       setFormats(
@@ -298,24 +298,30 @@ export default function App({
       else await refreshSessions()
       setStatus(detail.turns.length ? 'Conversation loaded' : 'Ready')
     } catch (err) {
-      setMessages([])
-      setFormats(['prose'])
-      setUploads([])
+      if (err instanceof AuthError) {
+        onAuthLost?.()
+        return
+      }
       setStatus(err instanceof Error ? err.message : 'Failed to load session')
     }
   }
 
   async function startNewChat(clearMessages = true) {
-    const created = await createSession()
-    await refreshSessions()
-    setActiveId(created.id)
-    setUploads([])
-    if (clearMessages) {
-      setMessages([])
-      setPanel(null)
-      setFormats(['prose'])
+    try {
+      const created = await createSession()
+      await refreshSessions()
+      setActiveId(created.id)
+      setUploads([])
+      if (clearMessages) {
+        setMessages([])
+        setPanel(null)
+        setFormats(['prose'])
+      }
+      setStatus('New conversation')
+    } catch (err) {
+      if (err instanceof AuthError) onAuthLost?.()
+      else setStatus(err instanceof Error ? err.message : 'Could not start a conversation')
     }
-    setStatus('New conversation')
   }
 
   async function attachFiles(files: FileList | File[] | null) {
@@ -354,15 +360,20 @@ export default function App({
   }
 
   async function removeSession(id: string) {
-    await deleteSession(id)
-    const list = await listSessions()
-    setSessions(list)
-    if (activeId === id) {
-      if (list[0]) {
-        await loadSession(list[0].id, list)
-      } else {
-        await startNewChat()
+    try {
+      await deleteSession(id)
+      const list = await listSessions()
+      setSessions(list)
+      if (activeId === id) {
+        if (list[0]) {
+          await loadSession(list[0].id, list)
+        } else {
+          await startNewChat()
+        }
       }
+    } catch (err) {
+      if (err instanceof AuthError) onAuthLost?.()
+      else setStatus(err instanceof Error ? err.message : 'Could not delete that conversation')
     }
   }
 
@@ -472,7 +483,8 @@ export default function App({
       }
       setStatus(`Rendered as ${format}`)
     } catch (err) {
-      setStatus(err instanceof Error ? err.message : 'Render failed')
+      if (err instanceof AuthError) onAuthLost?.()
+      else setStatus(err instanceof Error ? err.message : 'Render failed')
     } finally {
       setBusy(false)
     }
