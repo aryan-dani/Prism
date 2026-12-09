@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
@@ -31,6 +31,7 @@ from expo.desk import (  # noqa: E402
     ask_in_conversation,
     create_conversation,
     delete_conversation,
+    delete_ticket,
     get_config,
     get_conversation,
     get_ticket,
@@ -40,7 +41,10 @@ from expo.desk import (  # noqa: E402
     live_count,
     open_ticket,
     render_turn_format,
+    set_threshold,
+    set_ticket_review,
 )
+from expo import reviewer as reviewer_auth  # noqa: E402
 from expo.warmup import WarmError, warm  # noqa: E402
 from prism.core.ollama_client import SHOWFLOOR_OLLAMA_HOST, use_ollama_host  # noqa: E402
 
@@ -83,6 +87,26 @@ class TicketRequest(BaseModel):
 
 class FormatRequest(BaseModel):
     format: str
+
+
+class ThresholdRequest(BaseModel):
+    confidence_threshold: str
+
+
+class ReviewStateRequest(BaseModel):
+    state: str
+
+
+class ReviewerLogin(BaseModel):
+    email: str
+    password: str
+
+
+def _reviewer_or_http(authorization: str | None) -> dict:
+    try:
+        return reviewer_auth.require_reviewer(authorization)
+    except DeskError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
 
 
 def _free_gb(vram_bytes: int) -> float | None:
@@ -149,6 +173,34 @@ def config():
         return get_config()
     except DeskError as exc:
         raise HTTPException(exc.status, exc.message) from exc
+
+
+@app.put("/config")
+def update_config(body: ThresholdRequest, authorization: str | None = Header(default=None)):
+    _reviewer_or_http(authorization)
+    try:
+        return set_threshold(body.confidence_threshold)
+    except DeskError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+
+
+@app.post("/auth/login")
+def reviewer_login(body: ReviewerLogin):
+    try:
+        return reviewer_auth.login(body.email, body.password)
+    except DeskError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+
+
+@app.get("/auth/me")
+def reviewer_me(authorization: str | None = Header(default=None)):
+    return _reviewer_or_http(authorization)
+
+
+@app.post("/auth/logout")
+def reviewer_logout(authorization: str | None = Header(default=None)):
+    reviewer_auth.logout(authorization)
+    return {"ok": True}
 
 
 @app.get("/conversations")
@@ -247,14 +299,34 @@ def conversation_ask_stream(conversation_id: str, body: AskRequest):
 
 
 @app.get("/tickets")
-def ticket_list():
+def ticket_list(authorization: str | None = Header(default=None)):
+    _reviewer_or_http(authorization)
     return list_tickets()
 
 
 @app.get("/tickets/{ticket_id}")
-def ticket_one(ticket_id: str):
+def ticket_one(ticket_id: str, authorization: str | None = Header(default=None)):
+    _reviewer_or_http(authorization)
     try:
         return get_ticket(ticket_id)
+    except DeskError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+
+
+@app.delete("/tickets/{ticket_id}")
+def ticket_delete(ticket_id: str, authorization: str | None = Header(default=None)):
+    _reviewer_or_http(authorization)
+    try:
+        return delete_ticket(ticket_id)
+    except DeskError as exc:
+        raise HTTPException(exc.status, exc.message) from exc
+
+
+@app.post("/tickets/{ticket_id}/review")
+def ticket_review(ticket_id: str, body: ReviewStateRequest, authorization: str | None = Header(default=None)):
+    _reviewer_or_http(authorization)
+    try:
+        return set_ticket_review(ticket_id, body.state)
     except DeskError as exc:
         raise HTTPException(exc.status, exc.message) from exc
 

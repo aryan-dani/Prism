@@ -6,6 +6,7 @@ import {
   deleteExpoCase,
   getExpoCase,
   getExpoConfig,
+  getStoredExpoReviewer,
   listExpoCases,
   raiseExpoTicket,
   fetchManualPassage,
@@ -22,6 +23,7 @@ import { EXPO_SUGGESTIONS } from './suggestions'
 
 type Props = {
   warmNote?: string | null
+  focusCaseId?: string | null
   onHome: () => void
   onReview: (ticketId?: string) => void
 }
@@ -107,7 +109,7 @@ function confidenceTone(confidence?: string | null): string {
   }
 }
 
-export default function Support({ warmNote, onHome, onReview }: Props) {
+export default function Support({ warmNote, focusCaseId = null, onHome, onReview }: Props) {
   const [cases, setCases] = useState<ExpoCase[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [turns, setTurns] = useState<ExpoTurn[]>([])
@@ -200,7 +202,8 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
         setConfig(nextConfig)
         setCases(list.conversations)
         for (const item of list.conversations) revisions.current[item.id] = item.revision ?? 0
-        const first = list.conversations[0]
+        const first =
+          (focusCaseId && list.conversations.find((item) => item.id === focusCaseId)) || list.conversations[0]
         if (!first) return
         activeIdRef.current = first.id
         setActiveId(first.id)
@@ -213,7 +216,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
     return () => {
       cancel = true
     }
-  }, [])
+  }, [focusCaseId])
 
   const activePending = Boolean(
     (activeId && thinking[activeId]) || cases.find((item) => item.id === activeId)?.pending,
@@ -581,6 +584,9 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
         <button type="button" className="btn btn-ghost desk-switch" onClick={() => onReview()}>
           Review tickets
         </button>
+        {getStoredExpoReviewer() && (
+          <p className="desk-note">Signed in as Reviewer. Ask the model from this desk.</p>
+        )}
         {warmNote && <p className="desk-note">{warmNote}</p>}
         <p className="section-label">Queue</p>
         <div className="desk-queue-list" role="list">

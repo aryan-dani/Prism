@@ -451,7 +451,42 @@ async function expoError(res: Response, fallback: string): Promise<string> {
   return readableFailure(await res.text(), fallback)
 }
 
-async function expoFetch<T>(path: string, init?: RequestInit): Promise<T> {
+const EXPO_REVIEWER_TOKEN = 'prism_expo_reviewer_token'
+const EXPO_REVIEWER_USER = 'prism_expo_reviewer'
+
+export type ExpoReviewer = {
+  email: string
+  name: string
+  role: string
+}
+
+export function getStoredExpoReviewer(): ExpoReviewer | null {
+  const raw = localStorage.getItem(EXPO_REVIEWER_USER)
+  if (!raw) return null
+  try {
+    const user = JSON.parse(raw) as ExpoReviewer
+    return user.role === 'reviewer' ? user : null
+  } catch {
+    return null
+  }
+}
+
+export function clearExpoReviewer() {
+  localStorage.removeItem(EXPO_REVIEWER_TOKEN)
+  localStorage.removeItem(EXPO_REVIEWER_USER)
+}
+
+function storeExpoReviewer(token: string, user: ExpoReviewer) {
+  localStorage.setItem(EXPO_REVIEWER_TOKEN, token)
+  localStorage.setItem(EXPO_REVIEWER_USER, JSON.stringify(user))
+}
+
+function reviewerHeaders(): HeadersInit {
+  const token = localStorage.getItem(EXPO_REVIEWER_TOKEN)
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+async function expoFetch<T>(path: string, init?: RequestInit, auth = false): Promise<T> {
   let res: Response
   try {
     res = await fetch(expoUrl(path), {
@@ -459,6 +494,7 @@ async function expoFetch<T>(path: string, init?: RequestInit): Promise<T> {
       cache: 'no-store',
       headers: {
         ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+        ...(auth ? reviewerHeaders() : {}),
         ...(init?.headers ?? {}),
       },
       signal: init?.signal ?? AbortSignal.timeout(180_000),
@@ -466,7 +502,14 @@ async function expoFetch<T>(path: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new Error('Expo desk did not answer.')
   }
-  if (!res.ok) throw new Error(await expoError(res, `Expo request failed (${res.status})`))
+  if (!res.ok) {
+    const message = await expoError(
+      res,
+      auth && res.status === 401 ? 'A reviewer sign-in is required' : `Expo request failed (${res.status})`,
+    )
+    if (auth && res.status === 401) clearExpoReviewer()
+    throw new Error(message)
+  }
   return res.json() as Promise<T>
 }
 
@@ -525,6 +568,11 @@ export type ExpoTranscriptTurn = {
   at?: string
 }
 
+export type ExpoReview = {
+  state: string
+  at?: string
+}
+
 export type ExpoTicketBrief = {
   id: string
   conversation_id: string
@@ -532,6 +580,7 @@ export type ExpoTicketBrief = {
   created_at: string
   summary: ExpoTicketSummary
   delivery: ExpoDelivery
+  review?: ExpoReview
   preview?: string
 }
 
@@ -706,9 +755,55 @@ export function raiseExpoTicket(conversationId: string, turnId: string | null, m
 }
 
 export function listExpoTickets() {
-  return expoFetch<{ tickets: ExpoTicketBrief[] }>('/tickets')
+  return expoFetch<{ tickets: ExpoTicketBrief[] }>('/tickets', undefined, true)
 }
 
 export function getExpoTicket(id: string) {
-  return expoFetch<ExpoTicket>(`/tickets/${encodeURIComponent(id)}`)
+  return expoFetch<ExpoTicket>(`/tickets/${encodeURIComponent(id)}`, undefined, true)
+}
+
+export async function loginExpoReviewer(email: string, password: string) {
+  const res = await fetch(expoUrl('/auth/login'), {
+    method: 'POST',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  })
+  if (!res.ok) throw new Error(await expoError(res, 'Sign-in failed'))
+  const data = (await res.json()) as { token: string; email: string; name: string; role: string }
+  if (data.role !== 'reviewer') throw new Error('This sign-in cannot review tickets.')
+  storeExpoReviewer(data.token, { email: data.email, name: data.name, role: data.role })
+  return data
+}
+
+export function getExpoReviewerMe() {
+  return expoFetch<ExpoReviewer>('/auth/me', undefined, true)
+}
+
+export async function logoutExpoReviewer() {
+  try {
+    await expoFetch<{ ok: boolean }>('/auth/logout', { method: 'POST' }, true)
+  } catch {
+    // The local sign-in is cleared either way.
+  }
+  clearExpoReviewer()
+}
+
+export function setExpoThreshold(confidenceThreshold: string) {
+  return expoFetch<ExpoConfig>(
+    '/config',
+    { method: 'PUT', body: JSON.stringify({ confidence_threshold: confidenceThreshold }) },
+    true,
+  )
+}
+
+export function deleteExpoTicket(id: string) {
+  return expoFetch<{ deleted: string }>(`/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' }, true)
+}
+
+export function setExpoTicketReview(id: string, state: 'queued' | 'handled') {
+  return expoFetch<ExpoTicket>(`/tickets/${encodeURIComponent(id)}/review`, {
+    method: 'POST',
+    body: JSON.stringify({ state }),
+  }, true)
 }

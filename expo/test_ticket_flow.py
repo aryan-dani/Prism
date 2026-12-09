@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import expo.desk as desk
+import expo.reviewer as reviewer
 from expo.delivery import CHANNEL, NOT_SENT
 from expo.desk import DeskError, create_conversation, get_conversation, get_ticket, list_tickets, open_ticket
 from expo.summary import NOT_STATED, extract_summary
@@ -26,6 +27,7 @@ class TicketFlowTest(unittest.TestCase):
             patch.object(desk, "OUTBOX_PATH", root / "outbox.jsonl"),
             patch.object(desk, "LIVE_CHUNKS", root / "chunks.jsonl"),
             patch.object(desk, "LIVE_BM25", root / "bm25.pkl"),
+            patch.object(reviewer, "SESSIONS_PATH", root / "reviewer_sessions.json"),
         ]
         for item in self._patches:
             item.start()
@@ -188,9 +190,11 @@ class TicketFlowTest(unittest.TestCase):
         body = tickets(TicketRequest(conversation_id=created["id"], turn_id=support_id))
         self.assertEqual(body["summary"]["product"], "Sensate")
         self.assertFalse(body["delivery"]["emailed"])
-        listing = ticket_list()
+        auth = self._reviewer_auth()
+        listing = ticket_list(authorization=auth)
         self.assertEqual(listing["tickets"][0]["id"], body["ticket_id"])
-        payload = ticket_one(body["ticket_id"])
+        self.assertEqual(listing["tickets"][0]["review"]["state"], "queued")
+        payload = ticket_one(body["ticket_id"], authorization=auth)
         self.assertEqual(payload["summary"]["text"], body["summary"]["text"])
         self.assertTrue(
             any(turn["role"] == "user" and "Sensate" in turn["text"] for turn in payload["transcript"])
@@ -199,8 +203,144 @@ class TicketFlowTest(unittest.TestCase):
         from fastapi import HTTPException
 
         with self.assertRaises(HTTPException) as missing:
-            ticket_one("tkt_missing")
+            ticket_one("tkt_missing", authorization=auth)
         self.assertEqual(missing.exception.status_code, 404)
+
+    def _reviewer_auth(self) -> str:
+        session = reviewer.login(reviewer.REVIEWER_EMAIL, reviewer.REVIEWER_PASSWORD)
+        self.assertEqual(session["role"], "reviewer")
+        return f"Bearer {session['token']}"
+
+    def test_only_the_reviewer_role_opens_the_queue(self) -> None:
+        from fastapi import HTTPException
+
+        from expo.server import ticket_list
+
+        with self.assertRaises(DeskError):
+            reviewer.login("alex.employee@prism.local", reviewer.REVIEWER_PASSWORD)
+        with self.assertRaises(HTTPException) as blocked:
+            ticket_list()
+        self.assertEqual(blocked.exception.status_code, 401)
+        session = reviewer.login(reviewer.REVIEWER_EMAIL, reviewer.REVIEWER_PASSWORD)
+        path = reviewer._sessions_path()
+        stored = json.loads(path.read_text(encoding="utf-8"))
+        stored["tokens"][session["token"]]["role"] = "customer"
+        path.write_text(json.dumps(stored), encoding="utf-8")
+        with self.assertRaises(HTTPException) as wrong_role:
+            ticket_list(authorization=f"Bearer {session['token']}")
+        self.assertEqual(wrong_role.exception.status_code, 401)
+
+    def test_reviewer_sets_an_existing_confidence_rank(self) -> None:
+        from expo.server import ThresholdRequest, update_config
+
+        path = self.root / "desk_config.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "confidence_threshold": "none",
+                    "confidence_rank": {"none": 0, "low": 1, "medium": 2, "high": 3},
+                    "measured_from": "expo/runs/stress.json",
+                }
+            ),
+            encoding="utf-8",
+        )
+        auth = self._reviewer_auth()
+        with patch.object(desk, "CONFIG_PATH", path):
+            saved = update_config(ThresholdRequest(confidence_threshold="medium"), authorization=auth)
+            self.assertEqual(saved["confidence_threshold"], "medium")
+            self.assertEqual(set(saved["confidence_rank"]), {"none", "low", "medium", "high"})
+            stored = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(stored["confidence_threshold"], "medium")
+            self.assertEqual(stored["measured_from"], "expo/runs/stress.json")
+            with self.assertRaises(DeskError) as rejected:
+                desk.set_threshold("certain")
+            self.assertEqual(rejected.exception.status, 400)
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["confidence_threshold"], "medium")
+        from fastapi import HTTPException
+
+        with self.assertRaises(HTTPException) as blocked:
+            update_config(ThresholdRequest(confidence_threshold="low"))
+        self.assertEqual(blocked.exception.status_code, 401)
+
+    def test_delete_removes_the_ticket_from_the_outbox_and_the_review_list(self) -> None:
+        from expo.server import ticket_delete, ticket_list
+
+        created = create_conversation()
+        support_id = self._offer(
+            created["id"],
+            [
+                ("user", "The Numi seat is not heating."),
+                ("support", "I can raise a ticket."),
+            ],
+        )
+        opened = open_ticket(created["id"], support_id)
+        ticket_id = opened["ticket_id"]
+        auth = self._reviewer_auth()
+        self.assertEqual(ticket_delete(ticket_id, authorization=auth)["deleted"], ticket_id)
+        self.assertEqual(ticket_list(authorization=auth)["tickets"], [])
+        self.assertFalse((self.root / "outbox.jsonl").read_text(encoding="utf-8").strip())
+        stored = get_conversation(created["id"])
+        self.assertTrue(all(not turn.get("ticket_id") for turn in stored["turns"]))
+        from fastapi import HTTPException
+
+        from expo.server import ticket_one
+
+        with self.assertRaises(HTTPException):
+            ticket_one(ticket_id, authorization=auth)
+
+    def test_delete_drops_a_legacy_copy_so_it_cannot_return(self) -> None:
+        record = {
+            "id": "tkt_legacy",
+            "conversation_id": "old",
+            "question": "The sink is cracked.",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "status": "open",
+        }
+        (self.root / "tickets.jsonl").write_text(json.dumps(record) + "\n", encoding="utf-8")
+        (self.root / "outbox.jsonl").write_text(json.dumps({**record, "delivery": {"state": "queued"}}) + "\n", encoding="utf-8")
+        self.assertEqual(desk.delete_ticket("tkt_legacy")["deleted"], "tkt_legacy")
+        self.assertEqual(list_tickets()["tickets"], [])
+        self.assertNotIn("tkt_legacy", (self.root / "tickets.jsonl").read_text(encoding="utf-8"))
+        self.assertNotIn("tkt_legacy", (self.root / "outbox.jsonl").read_text(encoding="utf-8"))
+
+    def test_handled_stays_in_the_local_outbox_and_is_not_an_email(self) -> None:
+        from expo.server import ReviewStateRequest, ticket_review
+
+        created = create_conversation()
+        support_id = self._offer(
+            created["id"],
+            [
+                ("user", "The Blade spray is weak and I want a new head."),
+                ("support", "I can raise a ticket."),
+            ],
+        )
+        opened = open_ticket(created["id"], support_id)
+        ticket_id = opened["ticket_id"]
+        auth = self._reviewer_auth()
+        handled = ticket_review(ticket_id, ReviewStateRequest(state="handled"), authorization=auth)
+        self.assertEqual(handled["review"]["state"], "handled")
+        self.assertEqual(handled["delivery"]["state"], "queued")
+        self.assertEqual(handled["delivery"]["channel"], CHANNEL)
+        self.assertFalse(handled["delivery"]["sent"])
+        self.assertFalse(handled["delivery"]["emailed"])
+        self.assertEqual(handled["delivery"]["detail"], NOT_SENT)
+        lines = [line for line in (self.root / "outbox.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+        self.assertEqual(len(lines), 1)
+        stored = json.loads(lines[0])
+        self.assertEqual(stored["review"]["state"], "handled")
+        self.assertFalse(stored["delivery"]["emailed"])
+        queued = ticket_review(ticket_id, ReviewStateRequest(state="queued"), authorization=auth)
+        self.assertEqual(queued["review"]["state"], "queued")
+        self.assertFalse(queued["delivery"]["emailed"])
+        self.assertEqual(queued["delivery"]["channel"], CHANNEL)
+        with self.assertRaises(DeskError):
+            desk.set_ticket_review(ticket_id, "sent")
+
+    def test_sign_in_on_the_review_page_matches_the_reviewer(self) -> None:
+        page = (desk.EXPO_ROOT.parent / "frontend" / "src" / "expo" / "Review.tsx").read_text(encoding="utf-8")
+        self.assertIn(reviewer.REVIEWER_EMAIL, page)
+        self.assertIn(reviewer.REVIEWER_PASSWORD, page)
+        self.assertIn("reviewer", page)
 
     def test_seams_stay_separate(self) -> None:
         from expo import seams

@@ -3162,6 +3162,46 @@ a:focus-visible {
   font-size: var(--text-sm);
 }
 
+.desk-sign-in {
+  display: grid;
+  gap: 0.85rem;
+  max-width: 28rem;
+  margin: 0.5rem 0 1rem;
+}
+
+.desk-floor select {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.55rem;
+  background: var(--panel-strong);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 650;
+}
+
+.desk-case-pills,
+.desk-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.desk-case-pills {
+  justify-content: flex-end;
+}
+
+.desk-pill-handled {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.desk-pill-queued {
+  background: #f3e2c4;
+  color: var(--warn);
+}
+
 @media (max-width: 900px) {
   .desk {
     grid-template-columns: 1fr;

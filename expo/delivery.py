@@ -8,6 +8,7 @@ The default appends the local outbox and does not send email.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 CHANNEL = "local_outbox"
@@ -112,6 +113,17 @@ def _merged() -> list[dict]:
     return rows
 
 
+def _review_of(row: dict) -> dict:
+    review = row.get("review") if isinstance(row.get("review"), dict) else {}
+    state = str(review.get("state") or "queued")
+    if state not in {"queued", "handled"}:
+        state = "queued"
+    viewed = {"state": state}
+    if review.get("at"):
+        viewed["at"] = review.get("at")
+    return viewed
+
+
 def _brief(row: dict) -> dict:
     summary = row.get("summary") if isinstance(row.get("summary"), dict) else {}
     return {
@@ -121,6 +133,7 @@ def _brief(row: dict) -> dict:
         "created_at": row.get("created_at"),
         "summary": summary,
         "delivery": row.get("delivery"),
+        "review": _review_of(row),
         "preview": summary.get("failed") or summary.get("product") or "",
     }
 
@@ -175,5 +188,62 @@ def get_review(ticket_id: str) -> dict | None:
     with _lock():
         for row in _merged():
             if str(row.get("id")) == ticket_id:
-                return row
+                found = dict(row)
+                found["review"] = _review_of(row)
+                return found
     return None
+
+
+def delete_review(ticket_id: str) -> dict:
+    """Drop the ticket from the outbox and from any legacy ticket file.
+
+    The review list is that merge, so the ticket leaves the review page.
+    This does not send email and does not call a Kohler channel.
+    """
+    removed = False
+    with _lock():
+        for path in (_outbox_path(), _legacy_path()):
+            rows = _read(path)
+            kept = [row for row in rows if str(row.get("id")) != ticket_id]
+            if len(kept) == len(rows):
+                continue
+            _write(path, kept)
+            removed = True
+    if not removed:
+        raise DeliveryError("That ticket is not in the local outbox")
+    return {"deleted": ticket_id}
+
+
+def set_review_state(ticket_id: str, state: str) -> dict:
+    """Keep the ticket queued, or mark it handled, without delivering it.
+
+    ``post_to_kohler`` is not called. ``delivery`` stays the local outbox:
+    sent and emailed remain false.
+    """
+    choice = str(state or "").strip().lower()
+    if choice not in {"queued", "handled"}:
+        raise DeliveryError("Review state must be queued or handled")
+    stamp = datetime.now(timezone.utc).isoformat()
+    updated: dict | None = None
+    with _lock():
+        for path in (_outbox_path(), _legacy_path()):
+            rows = _read(path)
+            changed = False
+            rewritten_here: dict | None = None
+            for index, row in enumerate(rows):
+                if str(row.get("id")) != ticket_id:
+                    continue
+                rewritten = dict(row)
+                rewritten["review"] = {"state": choice, "at": stamp}
+                rows[index] = rewritten
+                rewritten_here = rewritten
+                changed = True
+            if not changed:
+                continue
+            _write(path, rows)
+            if path == _outbox_path() or updated is None:
+                updated = rewritten_here
+    if updated is None:
+        raise DeliveryError("That ticket is not in the local outbox")
+    updated["review"] = _review_of(updated)
+    return updated

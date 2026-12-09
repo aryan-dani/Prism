@@ -794,6 +794,76 @@ def _excel_fallback(answer) -> bytes:
     return buf.getvalue()
 
 
+def set_threshold(threshold: str) -> dict:
+    """Persist a confidence floor that already exists in confidence_rank."""
+    choice = str(threshold or "").strip().lower()
+    with LOCK:
+        try:
+            raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        except FileNotFoundError as exc:
+            raise DeskError(500, "expo/desk_config.json is missing") from exc
+        except json.JSONDecodeError as exc:
+            raise DeskError(500, "expo/desk_config.json is not valid JSON") from exc
+        if not isinstance(raw, dict):
+            raise DeskError(500, "expo/desk_config.json is not valid JSON")
+        ranks = raw.get("confidence_rank")
+        if not isinstance(ranks, dict):
+            raise DeskError(500, "confidence_threshold must be a key in confidence_rank")
+        canonical = next((str(key) for key in ranks if str(key).lower() == choice), "")
+        if not canonical:
+            raise DeskError(400, "confidence_threshold must be a key in confidence_rank")
+        raw["confidence_threshold"] = canonical
+        _write_json(CONFIG_PATH, raw)
+    return get_config()
+
+
+def _clear_ticket_link(ticket_id: str) -> None:
+    with LOCK:
+        state = _load_state()
+        changed = False
+        for conv in state.get("conversations", {}).values():
+            touched = False
+            if conv.get("ticket_id") == ticket_id:
+                conv["ticket_id"] = None
+                conv.pop("ticket_summary", None)
+                conv.pop("ticket_delivery", None)
+                touched = True
+            for turn in conv.get("turns") or []:
+                if turn.get("ticket_id") != ticket_id:
+                    continue
+                turn["ticket_id"] = None
+                turn.pop("ticket_summary", None)
+                turn.pop("ticket_delivery", None)
+                touched = True
+            if touched:
+                conv["revision"] = int(conv.get("revision") or 0) + 1
+                conv["updated_at"] = _now()
+                changed = True
+        if changed:
+            _store_state(state)
+
+
+def delete_ticket(ticket_id: str) -> dict:
+    from expo.delivery import DeliveryError, delete_review
+
+    try:
+        result = delete_review(ticket_id)
+    except DeliveryError as exc:
+        raise DeskError(404, exc.message) from exc
+    _clear_ticket_link(ticket_id)
+    return result
+
+
+def set_ticket_review(ticket_id: str, state: str) -> dict:
+    from expo.delivery import DeliveryError, set_review_state
+
+    try:
+        return set_review_state(ticket_id, state)
+    except DeliveryError as exc:
+        status = 400 if "must be queued" in exc.message else 404
+        raise DeskError(status, exc.message) from exc
+
+
 def list_tickets() -> dict:
     from expo.delivery import list_review
 

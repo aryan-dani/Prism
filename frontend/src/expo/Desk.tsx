@@ -17,6 +17,7 @@ function reviewTicketId(): string | null {
 export default function Desk({ warmNote, onHome }: Props) {
   const [review, setReview] = useState(() => window.location.hash.startsWith('#/review'))
   const [ticketId, setTicketId] = useState<string | null>(reviewTicketId)
+  const [focusCaseId, setFocusCaseId] = useState<string | null>(null)
 
   useEffect(() => {
     const sync = () => {
@@ -34,6 +35,11 @@ export default function Desk({ warmNote, onHome }: Props) {
         ticketId={ticketId}
         onHome={onHome}
         onDesk={() => {
+          setFocusCaseId(null)
+          window.location.hash = '#/chat'
+        }}
+        onOpenCase={(conversationId) => {
+          setFocusCaseId(conversationId)
           window.location.hash = '#/chat'
         }}
       />
@@ -43,6 +49,7 @@ export default function Desk({ warmNote, onHome }: Props) {
   return (
     <Support
       warmNote={warmNote}
+      focusCaseId={focusCaseId}
       onHome={onHome}
       onReview={(id) => {
         window.location.hash = id ? `#/review/${encodeURIComponent(id)}` : '#/review'
