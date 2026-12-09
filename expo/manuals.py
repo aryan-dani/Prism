@@ -123,12 +123,30 @@ def product_for(question: str, earlier: list[str] | None = None) -> str | None:
     return None
 
 
+_THREE_YEAR_WARRANTY = "Kohler-Intelligent-Toilet-and-C3-Three-Year-Limited-Warranty.pdf"
+
+
 def _warranty_file(filename: str) -> bool:
     return "warranty" in (filename or "").lower()
 
 
 def _asks_warranty(question: str) -> bool:
     return re.search(r"warrant", question or "", re.IGNORECASE) is not None
+
+
+def _warranty_length_for_toilet_or_seat(question: str, product: str | None) -> bool:
+    """A duration question whose terms are the intelligent-toilet and C3 sheet."""
+    if not _asks_warranty(question):
+        return False
+    if not re.search(
+        r"\b(length|how long|years?|months?|residential|commercial)\b",
+        question or "",
+        re.IGNORECASE,
+    ):
+        return False
+    if product in {"numi", "blade"}:
+        return True
+    return re.search(r"intelligent|cleansing|\bthree[- ]year\b", question or "", re.IGNORECASE) is not None
 
 
 def rank_manual_indexes(
@@ -189,6 +207,35 @@ def rank_manual_indexes(
             )
 
         ordered.sort(key=_order)
+    if _warranty_length_for_toilet_or_seat(question, product):
+        ordered = _place_three_year_warranty(ordered, metas, product)
+    return ordered
+
+
+def _place_three_year_warranty(ordered: list[int], metas: list[dict], product: str | None) -> list[int]:
+    """Keep the three-year sheet inside the answer window, ahead of the help-page list.
+
+    Product manuals stay in front so a refusal still names that product.
+    The sheet is placed in the next slot, which the six-chunk window still sees.
+    """
+    position = next(
+        (
+            index
+            for index, item in enumerate(ordered)
+            if str((metas[item] or {}).get("filename") or "") == _THREE_YEAR_WARRANTY
+        ),
+        None,
+    )
+    if position is None:
+        return ordered
+    chosen = ordered.pop(position)
+    insert_at = 0
+    if product:
+        for index, item in enumerate(ordered):
+            if file_product(str((metas[item] or {}).get("filename") or "")) == product:
+                insert_at = index + 1
+                break
+    ordered.insert(insert_at, chosen)
     return ordered
 
 

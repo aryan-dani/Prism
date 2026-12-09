@@ -104,6 +104,15 @@ class ManualGroundingTest(unittest.TestCase):
         self.assertTrue(refused.no_answer)
         self.assertNotIn("CR2032", refused.direct_answer)
 
+    def test_three_year_warranty_pdf_is_inside_the_answer_window(self) -> None:
+        question = "What is the residential warranty length for the intelligent toilet?"
+        chunks = retrieve_manuals(question)
+        names = [str(chunk.metadata.get("filename") or "") for chunk in chunks]
+        pdf = "Kohler-Intelligent-Toilet-and-C3-Three-Year-Limited-Warranty.pdf"
+        self.assertIn(pdf, names)
+        if "Kohler-Help-Warranty.md" in names:
+            self.assertLess(names.index(pdf), names.index("Kohler-Help-Warranty.md"))
+
     def test_continued_warranty_stays_on_the_product_already_named(self) -> None:
         question = "What is the commercial warranty length in months for use in Dubai?"
         earlier = ["It is the Blade seat and the spray is weak."]
