@@ -74,14 +74,29 @@ def _heading_hit(text: str, phrase: str) -> bool:
 
 
 def heading_passage(question: str, chunks: list) -> tuple[str, str, str] | None:
-    """The manual paragraph that starts with a feature the question names."""
+    """The manual paragraph that starts with a feature the question names.
+
+    A definition that begins with the feature name outranks a later button
+    sequence that only contains those words.
+    """
+    found: list[tuple[int, str, str, str]] = []
     for phrase in feature_phrases(question):
         for chunk in chunks:
             filename = str(chunk.metadata.get("filename") or "Manual")
             for paragraph in _paragraphs(chunk.text or ""):
-                if _heading_hit(paragraph, phrase) or paragraph.lower().startswith(phrase):
-                    return filename, paragraph, phrase
-    return None
+                if not (_heading_hit(paragraph, phrase) or paragraph.lower().startswith(phrase)):
+                    continue
+                low = paragraph.lower()
+                starts = 1 if re.match(rf"\s*{re.escape(phrase)}\b", low) else 0
+                explains = 1 if any(
+                    word in low for word in ("conserves", "reduces", "when activated", "adjustable")
+                ) else 0
+                found.append((starts + explains, filename, paragraph, phrase))
+    if not found:
+        return None
+    found.sort(key=lambda item: -item[0])
+    _score, filename, paragraph, phrase = found[0]
+    return filename, paragraph, phrase
 
 
 def symptom_pattern(question: str) -> re.Pattern[str] | None:
@@ -108,6 +123,32 @@ def product_for(question: str, earlier: list[str] | None = None) -> str | None:
     return None
 
 
+_THREE_YEAR_WARRANTY = "Kohler-Intelligent-Toilet-and-C3-Three-Year-Limited-Warranty.pdf"
+
+
+def _warranty_file(filename: str) -> bool:
+    return "warranty" in (filename or "").lower()
+
+
+def _asks_warranty(question: str) -> bool:
+    return re.search(r"warrant", question or "", re.IGNORECASE) is not None
+
+
+def _warranty_length_for_toilet_or_seat(question: str, product: str | None) -> bool:
+    """A duration question whose terms are the intelligent-toilet and C3 sheet."""
+    if not _asks_warranty(question):
+        return False
+    if not re.search(
+        r"\b(length|how long|years?|months?|residential|commercial)\b",
+        question or "",
+        re.IGNORECASE,
+    ):
+        return False
+    if product in {"numi", "blade"}:
+        return True
+    return re.search(r"intelligent|cleansing|\bthree[- ]year\b", question or "", re.IGNORECASE) is not None
+
+
 def rank_manual_indexes(
     docs: list[str],
     metas: list[dict],
@@ -115,9 +156,15 @@ def rank_manual_indexes(
     question: str,
     earlier: list[str] | None = None,
 ) -> list[int]:
-    """Manual chunks for this question, symptom passages first."""
+    """Manual chunks for this question, symptom passages first.
+
+    A warranty sheet with no product in its filename is eligible when the
+    question asks about a warranty. Warranty sheets stay out of install and
+    symptom questions. Product files stay ahead of those shared sheets.
+    """
     product = product_for(question, earlier)
     pattern = symptom_pattern(question)
+    warranty_question = _asks_warranty(question)
     hits: list[tuple[int, float]] = []
     rest: list[tuple[int, float]] = []
     for index, score in enumerate(scores):
@@ -127,18 +174,69 @@ def rank_manual_indexes(
         if int(meta.get("source_priority") or 0) < 100:
             continue
         filename = str(meta.get("filename") or "")
-        if product and file_product(filename) != product:
+        if _warranty_file(filename) and not warranty_question:
             continue
+        family = file_product(filename)
+        if product and family != product:
+            shared_warranty = warranty_question and _warranty_file(filename) and family is None
+            if not shared_warranty:
+                continue
         text = docs[index] or ""
         bonus = 50.0 if any(_heading_hit(text, phrase) for phrase in feature_phrases(question)) else 0.0
+        if _INSTALL.search(question) and _INSTALL_IN_MANUAL.search(text):
+            bonus += 80.0
+        boosted = float(score) + bonus
         if pattern and pattern.search(text):
-            hits.append((index, float(score) + bonus))
+            hits.append((index, boosted))
         else:
-            rest.append((index, float(score) + bonus))
+            rest.append((index, boosted))
     hits.sort(key=lambda item: -item[1])
     rest.sort(key=lambda item: -item[1])
     chosen = hits if hits else rest
-    return [index for index, _score in chosen]
+    ordered = [index for index, _score in chosen]
+    boosted_by_index = {index: value for index, value in hits + rest}
+    if product:
+        hit_ids = {index for index, _score in hits}
+
+        def _order(index: int) -> tuple[int, int, float]:
+            name = str((metas[index] or {}).get("filename") or "")
+            return (
+                0 if file_product(name) == product else 1,
+                0 if index in hit_ids else 1,
+                -boosted_by_index[index],
+            )
+
+        ordered.sort(key=_order)
+    if _warranty_length_for_toilet_or_seat(question, product):
+        ordered = _place_three_year_warranty(ordered, metas, product)
+    return ordered
+
+
+def _place_three_year_warranty(ordered: list[int], metas: list[dict], product: str | None) -> list[int]:
+    """Keep the three-year sheet inside the answer window, ahead of the help-page list.
+
+    Product manuals stay in front so a refusal still names that product.
+    The sheet is placed in the next slot, which the six-chunk window still sees.
+    """
+    position = next(
+        (
+            index
+            for index, item in enumerate(ordered)
+            if str((metas[item] or {}).get("filename") or "") == _THREE_YEAR_WARRANTY
+        ),
+        None,
+    )
+    if position is None:
+        return ordered
+    chosen = ordered.pop(position)
+    insert_at = 0
+    if product:
+        for index, item in enumerate(ordered):
+            if file_product(str((metas[item] or {}).get("filename") or "")) == product:
+                insert_at = index + 1
+                break
+    ordered.insert(insert_at, chosen)
+    return ordered
 
 
 def _paragraphs(text: str) -> list[str]:
@@ -354,6 +452,36 @@ def lexical_passages(question: str, chunks: list, *, limit: int = 2) -> list[tup
     return found
 
 
+_MOUNT_STEP = re.compile(
+    r"install the faucet|thread the ring onto the shank|washer contacts the underside",
+    re.IGNORECASE,
+)
+
+
+def install_passage(question: str, chunks: list) -> tuple[str, str] | None:
+    """Mounting steps from an installation guide, when the question asks how to install."""
+    if not _INSTALL.search(question or ""):
+        return None
+    found: list[tuple[str, str]] = []
+    for chunk in chunks:
+        filename = str(chunk.metadata.get("filename") or "Manual")
+        for paragraph in _paragraphs(chunk.text or ""):
+            if not _MOUNT_STEP.search(paragraph):
+                continue
+            if any(_too_similar(paragraph, previous) for _name, previous in found):
+                continue
+            found.append((filename, paragraph))
+            if len(found) >= 2:
+                break
+        if len(found) >= 2:
+            break
+    if not found:
+        return None
+    filename = found[0][0]
+    body = re.sub(r"\s+", " ", " ".join(text for _name, text in found)).strip()
+    return filename, body
+
+
 def prepared_refusal(question: str, chunks: list, earlier: list[str] | None = None):
     """Build the refusal retrieval can already prove, before any model call.
 
@@ -530,6 +658,16 @@ def ground_manual_answer(question: str, chunks: list, answer, earlier: list[str]
     Nothing here adds a repair step that is not in the chunk.
     """
     if not chunks:
+        return answer
+    mounted = install_passage(question, chunks)
+    if mounted is not None:
+        filename, paragraph = mounted
+        answer.direct_answer = f"{filename}: {paragraph}"
+        answer.no_answer = False
+        answer.confidence = "low"
+        answer.key_facts = []
+        answer.steps = []
+        answer.sources = _urls(chunks, filename)
         return answer
     named = heading_passage(question, chunks)
     if named and named[2] not in (getattr(answer, "direct_answer", "") or "").lower():

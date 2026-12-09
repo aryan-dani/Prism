@@ -47,7 +47,11 @@ class ManualGroundingTest(unittest.TestCase):
             _Answer("The context does not contain troubleshooting for a heated seat that is not warming."),
         )
         self.assertFalse(answer.no_answer)
-        self.assertIn("Numi User-manual.pdf", answer.direct_answer)
+        self.assertTrue(
+            "Numi User-manual.pdf" in answer.direct_answer
+            or "Numi-1-1-Quick-Reference-Guide.pdf" in answer.direct_answer
+            or "Numi-K-3901-Homeowners-Guide-1411744-5.pdf" in answer.direct_answer
+        )
         self.assertIn("heated seat", answer.direct_answer.lower())
         self.assertNotIn("does not contain", answer.direct_answer.lower())
 
@@ -85,21 +89,22 @@ class ManualGroundingTest(unittest.TestCase):
         self.assertFalse(kept.no_answer)
         self.assertIn("clogged", kept.direct_answer.lower())
 
-    def test_sensate_file_has_no_install_steps(self) -> None:
+    def test_sensate_install_guide_seats_the_faucet(self) -> None:
         chunks = retrieve_manuals("How do I seat the Sensate faucet?")
         self.assertTrue(chunks)
         self.assertTrue(all("sensate" in str(chunk.metadata.get("filename") or "").lower() for chunk in chunks))
-        blob = "\n".join(chunk.text for chunk in chunks).lower()
-        self.assertNotIn("installation instructions", blob)
-        self.assertIn("firmware", blob)
+        blob = " ".join(" ".join(chunk.text.lower().split()) for chunk in chunks)
+        self.assertIn("thread the ring onto the shank", blob)
+        self.assertIn("washer contacts the underside of the sink", blob)
         answer = ground_manual_answer(
             "How do I seat the Sensate faucet?",
             chunks,
             _Answer("Turn the collar clockwise until the faucet seats."),
         )
-        self.assertTrue(answer.no_answer)
-        self.assertIn("Sensate Technical Reference Manual.docx", answer.direct_answer)
-        self.assertIn("does not include steps for seating or installing the faucet", answer.direct_answer)
+        self.assertFalse(answer.no_answer)
+        self.assertIn("Sensate-K-72218-Installation-and-Care-1276182-2.pdf", answer.direct_answer)
+        self.assertIn("thread the ring onto the shank", answer.direct_answer.lower())
+        self.assertIn("washer contacts the underside", answer.direct_answer.lower())
         self.assertNotIn("clockwise", answer.direct_answer.lower())
         self.assertTrue(answer.sources)
 
@@ -110,6 +115,15 @@ class ManualGroundingTest(unittest.TestCase):
         refused = _refuse_cross_product("The Numi seat is not heating.", answer, chunks)
         self.assertTrue(refused.no_answer)
         self.assertNotIn("CR2032", refused.direct_answer)
+
+    def test_three_year_warranty_pdf_is_inside_the_answer_window(self) -> None:
+        question = "What is the residential warranty length for the intelligent toilet?"
+        chunks = retrieve_manuals(question)
+        names = [str(chunk.metadata.get("filename") or "") for chunk in chunks]
+        pdf = "Kohler-Intelligent-Toilet-and-C3-Three-Year-Limited-Warranty.pdf"
+        self.assertIn(pdf, names)
+        if "Kohler-Help-Warranty.md" in names:
+            self.assertLess(names.index(pdf), names.index("Kohler-Help-Warranty.md"))
 
     def test_continued_warranty_stays_on_the_product_already_named(self) -> None:
         question = "What is the commercial warranty length in months for use in Dubai?"

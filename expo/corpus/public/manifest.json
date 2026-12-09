@@ -1,0 +1,179 @@
+{
+  "retrieved_on": "2026-12-09",
+  "rebuild": "From the repository root, with the backend Python dependencies installed (pypdf, python-docx, rank-bm25, chromadb, tiktoken): python expo/ingest.py",
+  "index": "expo/index/ is gitignored. The command above rebuilds expo/index/bm25.pkl, expo/index/chunks.jsonl, and expo/index/manifest.json from expo/corpus and from the indexed files in expo/corpus/public. It does not write backend/data/chroma and it does not call Ollama.",
+  "not_copied": [
+    "expo/corpus/kohler_customer_service_conversations.jsonl and .csv are synthetic training rows, not product truth. They stay where they were.",
+    "backend/eval/fixtures/k_3901_warranty.md is labeled a synthetic Prism fixture, not a Kohler warranty.",
+    "backend/data/processed/finance*.jsonl and the finance benches were not copied.",
+    "Assist articles that only matched because a Salesforce file link contained the letters sfc were not copied, and those Salesforce links were not opened.",
+    "Veil homeowners guide 1385274-5 contains a seat-not-heated procedure and does not name Numi, so it was not added."
+  ],
+  "unpublished": [
+    {
+      "gap": "Numi heated seat is not heating",
+      "result": "Kohler does not publish a Numi seat-not-heating procedure on the public pages searched.",
+      "checked": [
+        "https://techcomm.kohler.com/techcomm/pdf/1411744-5.pdf (1411744-5-F Homeowners Guide). Troubleshooting covers power, flush, lid and seat open/close, wash, dryer temperature, lights, and remote. No symptom for a seat that is not heating.",
+        "https://resources.kohler.com/webassets/kpna/brochures/Numi%201.1%20Quick%20Reference%20Guide.pdf describes the heating control. It is not a fault procedure.",
+        "https://assist.kohler.com/en/toilets-and-seats/VIDEO-K-3901-Numi-Intelligent-Toilet-Installation is a YouTube pointer only.",
+        "Assist search for a Numi heated-seat article did not return one."
+      ]
+    }
+  ],
+  "files": [
+    {
+      "filename": "Kohler-Help-Warranty.md",
+      "source_url": "https://www.kohler.com/en/help/warranty",
+      "retrieved_on": "2026-12-09",
+      "product": "warranty",
+      "answers": "Which named Kohler warranty applies unless a product sheet says otherwise. The page lists the titles. The sentences are in the PDFs it links.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Kohler-One-Year-Limited-Warranty.pdf",
+      "source_url": "https://www.kohler.com/content/dam/kohler-com-NA/Lifestyle/PDP-PDF/PDP-PDF-Kohler%20One-Year%20Limited%20Warranty.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "warranty",
+      "answers": "The default one-year limited warranty the help page says applies unless otherwise noted.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Kohler-Intelligent-Toilet-and-C3-Three-Year-Limited-Warranty.pdf",
+      "source_url": "https://www.kohler.com/content/dam/kohler-com-NA/Lifestyle/PDP-PDF/PDP-PDF-Kohler%20Intelligent%20Toilet%20and%20C3%20Cleansing%20Seat%20Three-Year%20Limited%20Warranty.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "numi, blade",
+      "answers": "Residential and commercial warranty terms for intelligent toilets and electric cleansing seats, including Numi and the C3 cleansing seat named in the Blade homeowner guide.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Kohler-Toilets-and-Seats-Limited-Warranty-1420362-12.pdf",
+      "source_url": "https://resources.kohler.com/webassets/kpna/catalog/pdf/en/1420362-12.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "warranty",
+      "answers": "Limited warranty periods for vitreous china toilets and ordinary seats manufactured after January 1, 2020. This is not the intelligent-toilet sheet.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Sensate-Faucet-Lifetime-Limited-Warranty.pdf",
+      "source_url": "https://www.kohler.com/content/dam/kohler-com-NA/Lifestyle/PDP-PDF/PDP-PDF-Kohler%20Faucet%20Lifetime%20Limited%20Warranty.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "sensate",
+      "answers": "Faucet lifetime limited warranty. The K-72218 and K-72218-WB specification sheets name this warranty.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Sensate-Electronic-Faucets-Valves-Controls-Five-Year-Limited-Warranty.pdf",
+      "source_url": "https://www.kohler.com/content/dam/kohler-com-NA/Lifestyle/PDP-PDF/PDP-PDF-Kohler%20Electronic%20Faucets%2C%20Valves%2C%20and%20Controls%20Five-Year%20Limited%20Warranty.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "sensate",
+      "answers": "Five-year limited warranty for electronic faucets, valves, and controls. The K-72218 and K-72218-WB specification sheets name this warranty next to the faucet lifetime warranty.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "SFC-Bath-Fan-Three-Year-Limited-Warranty.pdf",
+      "source_url": "https://www.kohler.ca/content/dam/kohler-com-NA/Lifestyle/PDF/PDF-202512-us-kohler-bath-fan-three-year-limited-warranty.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "fan",
+      "answers": "Three-year limited warranty for the KOHLER bath fan, the warranty named on the Atmo smart-fan specification sheets.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Sensate-K-72218-Installation-and-Care-1276182-2.pdf",
+      "source_url": "https://techcomm.kohler.com/techcomm/pdf/1276182_2.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "sensate",
+      "answers": "How to mount the K-72218 Sensate electronic kitchen faucet: slide the washer and ring over the outlet hose, then thread the ring onto the shank until the washer contacts the underside of the sink.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Sensate-K-72218-Specification.pdf",
+      "source_url": "https://techcomm.kohler.com/techcomm/pdf/K-72218_spec_US-CA_Kohler_en.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "sensate",
+      "answers": "Sensate K-72218 specification. Names both the electronic-faucet five-year warranty and the faucet lifetime warranty, and says to install according to the installation instructions.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Sensate-K-72218-WB-Specification.pdf",
+      "source_url": "https://techcomm.kohler.com/techcomm/pdf/K-72218-WB_spec_US-CA_Kohler_en.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "sensate",
+      "answers": "Sensate K-72218-WB with KOHLER Konnect specification. Names the same two warranties as K-72218.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Sensate-Assist-AC-Adapter-and-Sensor-Override.md",
+      "source_url": "https://assist.kohler.com/en/kitchen-faucets/Problem-with-AC-Adapters-for-Touchless-Faucets",
+      "retrieved_on": "2026-12-09",
+      "product": "sensate",
+      "answers": "Sensate is supplied with an AC adapter that must be plugged into an unswitched outlet. Manual override is the solenoid valve under the sink.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Numi-K-3901-Homeowners-Guide-1411744-5.pdf",
+      "source_url": "https://techcomm.kohler.com/techcomm/pdf/1411744-5.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "numi",
+      "answers": "Published Numi/smart-toilet homeowners guide, document 1411744-5-F. Heated-seat feature description and troubleshooting for power, flush, lid and seat motion, wash, dryer, lights, and remote. Does not contain a seat-not-heating procedure.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Numi-K-3901-Specification.pdf",
+      "source_url": "https://techcomm.kohler.com/techcomm/pdf/K-3901_spec_US-CA_Kohler_en.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "numi",
+      "answers": "Numi K-3901 specification, including the heated seat as a feature and the pointer to the intelligent-toilet warranty.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Numi-1-1-Quick-Reference-Guide.pdf",
+      "source_url": "https://resources.kohler.com/webassets/kpna/brochures/Numi%201.1%20Quick%20Reference%20Guide.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "numi",
+      "answers": "Numi 1.1 remote control map. The heating control activates and adjusts the heated seat and foot warmer. It is not a fault procedure.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "Numi-K-3901-Assist-Installation-Video.md",
+      "source_url": "https://assist.kohler.com/en/toilets-and-seats/VIDEO-K-3901-Numi-Intelligent-Toilet-Installation",
+      "retrieved_on": "2026-12-09",
+      "product": "numi",
+      "answers": "Pointer to the public Numi installation video. No written steps. Indexed below the manuals so the video sentence is not treated as an installation procedure.",
+      "source_priority": 20,
+      "is_synthetic": false
+    },
+    {
+      "filename": "SFC-Atmo-K-34456-Specification.pdf",
+      "source_url": "https://techcomm.kohler.com/techcomm/pdf/K-34456_spec_US-CA_Kohler_en.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "fan",
+      "answers": "Atmo K-34456 smart bathroom exhaust fan specification. Names the KOHLER Bath Fan Three-Year Limited Warranty.",
+      "source_priority": 100,
+      "is_synthetic": false
+    },
+    {
+      "filename": "SFC-Atmo-K-34457-Specification.pdf",
+      "source_url": "https://techcomm.kohler.com/techcomm/pdf/K-34457_spec_US-CA_Kohler_en.pdf",
+      "retrieved_on": "2026-12-09",
+      "product": "fan",
+      "answers": "Atmo K-34457 smart bathroom exhaust fan with light specification. Names the KOHLER Bath Fan Three-Year Limited Warranty.",
+      "source_priority": 100,
+      "is_synthetic": false
+    }
+  ]
+}

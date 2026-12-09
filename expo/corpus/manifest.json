@@ -1,5 +1,6 @@
 {
   "answers_from": "manuals",
   "manuals": "Product manuals. These are the only texts Expo retrieves.",
+  "public": "Official Kohler help pages and PDFs in public/. See public/manifest.json for the source URL, date, product, and the question each file can answer. python expo/ingest.py rebuilds the gitignored expo/index from this folder and public/.",
   "conversations": "Synthetic support conversations. Training labels, not product truth. Not indexed."
 }
