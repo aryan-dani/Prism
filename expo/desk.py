@@ -177,6 +177,8 @@ def _status(conv: dict) -> str:
     support = [turn for turn in turns if turn.get("role") == "support"]
     if not support:
         return "open"
+    if support[-1].get("error"):
+        return "open"
     if support[-1].get("offer_ticket"):
         return "offer"
     return "answered"
@@ -454,12 +456,57 @@ def _model_name() -> str:
     return model_for("expo", host)
 
 
-def _finish_pending(conversation_id: str) -> None:
+def failure_message(exc: BaseException) -> str:
+    """One sentence for the thread. A FastAPI body must not be shown raw."""
+    raw = getattr(exc, "message", None) or str(exc) or ""
+    text = " ".join(str(raw).split())
+    if text[:1] in "{[":
+        detail = ""
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            data = None
+        if isinstance(data, dict):
+            item = data.get("detail", data.get("message"))
+            if isinstance(item, str):
+                detail = item
+        if not detail:
+            match = re.search(r'"(?:detail|message)"\s*:\s*"((?:\\.|[^"\\])*)"', text)
+            if match:
+                try:
+                    detail = json.loads(f'"{match.group(1)}"')
+                except json.JSONDecodeError:
+                    detail = match.group(1)
+        text = " ".join(str(detail).split()) if isinstance(detail, str) else ""
+    if not text:
+        return "The desk could not finish that question. Please try again."
+    if len(text) > 240:
+        return text[:239].rstrip() + "…"
+    return text
+
+
+def _fail_open(conversation_id: str, exc: BaseException) -> None:
+    """Keep the question on the case and leave a visible error in the thread."""
+    text = failure_message(exc)
     with LOCK:
         state = _load_state()
         conv = state["conversations"].get(conversation_id)
         if not isinstance(conv, dict):
             return
+        conv["turns"].append(
+            {
+                "id": _new_id(),
+                "role": "support",
+                "text": text,
+                "at": _now(),
+                "sources": [],
+                "confidence": "none",
+                "no_answer": True,
+                "offer_ticket": False,
+                "used_manuals": False,
+                "error": True,
+            }
+        )
         conv["pending_count"] = max(0, int(conv.get("pending_count") or 1) - 1)
         conv["pending"] = conv["pending_count"] > 0
         conv["revision"] = int(conv.get("revision") or 0) + 1
@@ -566,9 +613,9 @@ def ask_in_conversation(conversation_id: str, message: str, on_token=None, on_re
             _store_state(state)
             settled = True
             public = _public(conv, include_turns=True)
-    except Exception:
+    except Exception as exc:
         if not settled:
-            _finish_pending(conversation_id)
+            _fail_open(conversation_id, exc)
         raise
     finally:
         IN_FLIGHT.discard(conversation_id)

@@ -2644,6 +2644,15 @@ a:focus-visible {
   font-weight: 700;
 }
 
+.desk-entry.is-error .who {
+  color: var(--warn);
+}
+
+.desk-entry.is-error p {
+  color: var(--ink);
+  font-weight: 700;
+}
+
 .desk-thinking {
   display: flex;
   align-items: center;

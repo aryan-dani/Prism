@@ -36,6 +36,7 @@ from expo.desk import (  # noqa: E402
     get_ticket,
     list_conversations,
     list_tickets,
+    failure_message,
     live_count,
     open_ticket,
     render_turn_format,
@@ -196,8 +197,7 @@ def conversation_ask_stream(conversation_id: str, body: AskRequest):
             )
             events.put(("done", result))
         except Exception as exc:  # noqa: BLE001 — the stream has to report it
-            message = exc.message if isinstance(exc, DeskError) else str(exc)
-            events.put(("error", message))
+            events.put(("error", failure_message(exc)))
         finally:
             events.put(None)
 

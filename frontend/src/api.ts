@@ -1,3 +1,5 @@
+import { readableFailure } from './expo/failureText'
+
 const API_BASE = import.meta.env.VITE_API_BASE ?? ''
 
 const TOKEN_KEY = 'prism_auth_token'
@@ -428,8 +430,7 @@ export async function warmProduct(product: 'mayhem' | 'expo'): Promise<string | 
     throw new Error('Expo API did not answer, so the model was not warmed.')
   }
   if (!res.ok) {
-    const text = (await res.text()).trim().slice(0, 180)
-    throw new Error(text || `Expo warm failed (${res.status})`)
+    throw new Error(readableFailure(await res.text(), `Expo warm failed (${res.status})`))
   }
   try {
     const data = (await res.json()) as { model?: string; vram_free_gb?: number | null }
@@ -447,14 +448,7 @@ function expoUrl(path: string): string {
 }
 
 async function expoError(res: Response, fallback: string): Promise<string> {
-  const text = (await res.text()).trim()
-  try {
-    const data = JSON.parse(text) as { detail?: unknown }
-    if (typeof data.detail === 'string' && data.detail.trim()) return data.detail.trim()
-  } catch {
-    /* body was not JSON */
-  }
-  return text.slice(0, 180) || fallback
+  return readableFailure(await res.text(), fallback)
 }
 
 async function expoFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -501,6 +495,7 @@ export type ExpoTurn = {
   ticket_summary?: ExpoTicketSummary | null
   ticket_delivery?: ExpoDelivery | null
   canonical?: Record<string, unknown> | null
+  error?: boolean
 }
 
 export type ExpoTicketSummary = {
@@ -647,7 +642,7 @@ export async function askExpoCaseStream(
       }
       return
     }
-    if (event === 'error') throw new Error(payload.message || 'The desk could not finish')
+    if (event === 'error') throw new Error(readableFailure(payload.message || '', 'The desk could not finish'))
     if (event === 'done') doneResult = payload
   }
   while (true) {

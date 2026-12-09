@@ -13,6 +13,7 @@ import {
   type ExpoTurn,
 } from '../api'
 import FormatPanel from '../mayhem/FormatPanel'
+import { readableFailure } from './failureText'
 import { createLiveSpeech, type LiveSpeech } from './liveSpeech'
 import { EXPO_SUGGESTIONS } from './suggestions'
 
@@ -95,6 +96,8 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
   const speechRef = useRef<LiveSpeech | null>(null)
   const streamingRef = useRef<Record<string, ExpoTurn | null>>({})
   const deletedRef = useRef<Set<string>>(new Set())
+  const epochRef = useRef(0)
+  const engagedRef = useRef<Set<string>>(new Set())
 
   useEffect(() => {
     const speech = createLiveSpeech({
@@ -125,7 +128,8 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
       const rest = prev.filter((item) => item.id !== conv.id)
       return [summary, ...rest].sort((a, b) => ((a.updated_at || '') < (b.updated_at || '') ? 1 : -1))
     })
-    if (activeIdRef.current === conv.id && conv.turns && !streamingRef.current[conv.id]) {
+    const busy = Boolean(thinkingRef.current[conv.id] || streamingRef.current[conv.id])
+    if (activeIdRef.current === conv.id && conv.turns && !busy) {
       setTurns(conv.turns)
     }
   }
@@ -168,9 +172,11 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
     if (!activeId || !activePending) return
     const id = activeId
     const timer = window.setInterval(() => {
+      const epoch = epochRef.current
       void getExpoCase(id)
         .then((conv) => {
-          if (!deletedRef.current.has(id)) acceptRef.current(conv)
+          if (epochRef.current !== epoch || deletedRef.current.has(id)) return
+          acceptRef.current(conv)
         })
         .catch(() => undefined)
     }, 1500)
@@ -184,11 +190,9 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
   }, [turns, activePending, activeId])
 
   function markThinking(id: string, value: boolean) {
-    setThinking((prev) => {
-      const next = { ...prev, [id]: value }
-      thinkingRef.current = next
-      return next
-    })
+    const next = { ...thinkingRef.current, [id]: value }
+    thinkingRef.current = next
+    setThinking(next)
   }
 
   async function send(text: string, options?: { speak?: boolean; startedAt?: number }) {
@@ -222,25 +226,34 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
         }
       } catch (err) {
         setDraft(message)
-        setStatus(err instanceof Error ? err.message : 'Could not open a case')
+        setAwaitingToken(false)
+        setStatus(readableFailure(err instanceof Error ? err.message : '', 'Could not open a case'))
         if (speech?.isLive()) speech.listen()
         return
       }
     }
     const sentId = caseId
+    const userTurnId = `local-${crypto.randomUUID()}`
+    const localId = `local-stream-${crypto.randomUUID()}`
+    engagedRef.current.add(sentId)
     markThinking(sentId, true)
+    streamingRef.current[sentId] = {
+      id: localId,
+      role: 'support',
+      text: '',
+      at: new Date().toISOString(),
+    }
     if (activeIdRef.current === sentId) {
       setTurns((prev) => [
         ...prev,
         {
-          id: `local-${crypto.randomUUID()}`,
+          id: userTurnId,
           role: 'user',
           text: message,
           at: new Date().toISOString(),
         },
       ])
     }
-    const localId = `local-stream-${crypto.randomUUID()}`
     let streamed = ''
     const showToken = (next: string, replace = false) => {
       streamed = replace ? next : streamed + next
@@ -261,7 +274,9 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
         onToken: (delta) => showToken(delta),
         onReplace: (text) => showToken(text, true),
       })
+      epochRef.current += 1
       streamingRef.current[sentId] = null
+      markThinking(sentId, false)
       acceptRef.current(result.conversation)
       if (speech?.isArmed(armed) ?? true) {
         if (result.turn.offer_ticket) setStatus('The manuals do not cover that. You can raise a ticket.')
@@ -271,8 +286,47 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
         speech.speak(result.turn.text, startedAt, armed)
       }
     } catch (err) {
-      if (speech?.isArmed(armed) ?? true) {
-        setStatus(err instanceof Error ? err.message : 'The desk could not finish')
+      epochRef.current += 1
+      streamingRef.current[sentId] = null
+      markThinking(sentId, false)
+      const note = readableFailure(
+        err instanceof Error ? err.message : '',
+        'The desk could not finish that question. Please try again.',
+      )
+      if (speech?.isArmed(armed) ?? true) setStatus(note)
+      if (activeIdRef.current === sentId) {
+        setTurns((prev) => {
+          const kept = prev.filter((turn) => turn.id !== localId && turn.text.trim() !== '')
+          const hasUser = kept.some((turn) => turn.role === 'user' && turn.text === message)
+          const withUser = hasUser
+            ? kept
+            : [
+                ...kept,
+                {
+                  id: userTurnId,
+                  role: 'user' as const,
+                  text: message,
+                  at: new Date().toISOString(),
+                },
+              ]
+          if (withUser.some((turn) => turn.error && turn.text === note)) return withUser
+          return [
+            ...withUser,
+            {
+              id: `local-error-${crypto.randomUUID()}`,
+              role: 'support' as const,
+              text: note,
+              at: new Date().toISOString(),
+              error: true,
+              no_answer: true,
+            },
+          ]
+        })
+        setCases((prev) =>
+          prev.map((item) =>
+            item.id === sentId ? { ...item, preview: note, status: 'open', pending: false } : item,
+          ),
+        )
       }
     } finally {
       streamingRef.current[sentId] = null
@@ -497,7 +551,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
         </header>
 
         <div className="desk-log" ref={sheetRef} hidden={panel !== 'case'} aria-live="polite" aria-busy={awaitingToken}>
-          {turns.length === 0 && !activePending && (
+          {turns.length === 0 && !activePending && !(activeId && engagedRef.current.has(activeId)) && (
             <div className="desk-empty">
               <h2>The desk is clear.</h2>
               <p>Ask about a fixture, a part, or a warranty step. The reply stays on this case.</p>
@@ -511,13 +565,16 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
             </div>
           )}
           {turns.map((turn) => (
-            <article key={turn.id} className={`desk-entry ${turn.role === 'user' ? 'customer' : 'specialist'}`}>
+            <article
+              key={turn.id}
+              className={`desk-entry ${turn.role === 'user' ? 'customer' : 'specialist'}${turn.error ? ' is-error' : ''}`}
+            >
               <header>
                 <span className="who">{turn.role === 'user' ? 'Customer' : 'Expo desk'}</span>
                 <time dateTime={turn.at}>{formatWhen(turn.at)}</time>
               </header>
-              <p>{turn.text}</p>
-              {turn.role === 'support' && (
+              <p role={turn.error ? 'alert' : undefined}>{turn.text}</p>
+              {turn.role === 'support' && !turn.error && (
                 <div className="desk-actions">
                   {turn.canonical && (
                     <div className="desk-formats" role="toolbar" aria-label="Same answer, five formats">
