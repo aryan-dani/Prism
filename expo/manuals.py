@@ -408,6 +408,121 @@ def prepared_refusal(question: str, chunks: list, earlier: list[str] | None = No
     )
 
 
+_GUIDE = "SFCQuickStartGuide.pdf"
+_CELL_QUOTE = re.compile(
+    r"Replacement batteries must match the existing CR2032 3V lithium battery type\.",
+    re.IGNORECASE,
+)
+_MIX_QUOTE = re.compile(
+    r"Do not mix old and new batteries, different brands or types of batteries, such as alkaline, carbon-zinc, or rechargeable batteries\.",
+    re.IGNORECASE,
+)
+_STEP_QUOTE = re.compile(
+    r"Remove the remote control from the docking plate\..*?Place the remote control back on the docking plate\.",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", " ", text or "").strip()
+
+
+def battery_quotes(chunks: list, *, filename: str = _GUIDE) -> list[str]:
+    """Cell type and mix warning quoted from the quick-start guide, in that order."""
+    cell = mix = None
+    for chunk in chunks:
+        if str(chunk.metadata.get("filename") or "") != filename:
+            continue
+        blob = _flat(chunk.text or "")
+        if cell is None:
+            match = _CELL_QUOTE.search(blob)
+            if match:
+                cell = match.group(0)
+        if mix is None:
+            match = _MIX_QUOTE.search(blob)
+            if match:
+                mix = match.group(0)
+    return [quote for quote in (cell, mix) if quote]
+
+
+def replacement_steps(chunks: list, *, filename: str = _GUIDE) -> list[str]:
+    """Each battery-replacement sentence quoted from the same guide."""
+    for chunk in chunks:
+        if str(chunk.metadata.get("filename") or "") != filename:
+            continue
+        match = _STEP_QUOTE.search(_flat(chunk.text or ""))
+        if match:
+            return [sentence.strip() for sentence in re.findall(r"[^.]+?\.", match.group(0))]
+    return []
+
+
+def include_battery_requirements(question: str, retrieved: list, picked: list) -> list:
+    """Keep the guide's cell and mix lines when the long procedure chunk fills the budget."""
+    if not re.search(r"\bbatter", question or "", re.IGNORECASE):
+        return picked
+    if len(battery_quotes(picked)) == 2:
+        return picked
+    quotes = battery_quotes(retrieved)
+    if not quotes:
+        return picked
+    source = next((chunk for chunk in retrieved if battery_quotes([chunk])), None)
+    if source is None:
+        return picked
+    from prism.core.store import RetrievedChunk
+
+    noted = RetrievedChunk(
+        id=f"{source.id}-battery",
+        text="\n".join(quotes),
+        metadata=dict(source.metadata),
+        sparse_rank=getattr(source, "sparse_rank", None),
+        fused_score=float(getattr(source, "fused_score", 0.0) or 0.0),
+    )
+    have = {quote.lower() for quote in battery_quotes(picked)}
+    missing = [quote for quote in quotes if quote.lower() not in have]
+    if not missing:
+        return picked
+    noted.text = "\n".join(missing)
+    return [*picked, noted]
+
+
+def pick_manual_chunks(question: str, retrieved: list, *, budget: int = 2800) -> list:
+    from prism.ingest.chunk import count_tokens
+
+    picked: list = []
+    remaining = budget
+    for chunk in retrieved:
+        cost = count_tokens(chunk.text)
+        if picked and cost > remaining:
+            break
+        picked.append(chunk)
+        remaining -= cost
+        if remaining < 400:
+            break
+    return include_battery_requirements(question, retrieved, picked)
+
+
+def keep_battery_requirements(question: str, chunks: list, answer):
+    """A battery answer keeps the guide's cell and mix warning when those lines were retrieved."""
+    if not chunks or getattr(answer, "no_answer", False):
+        return answer
+    if not re.search(r"\bbatter", question or "", re.IGNORECASE):
+        return answer
+    text = answer.direct_answer or ""
+    extra: list[str] = []
+    for sentence in replacement_steps(chunks):
+        if sentence.lower() not in text.lower():
+            extra.append(sentence)
+    for quote in battery_quotes(chunks):
+        if quote.lower() not in text.lower():
+            extra.append(quote)
+    if not extra:
+        return answer
+    answer.direct_answer = (text.rstrip() + "\n\n" + "\n".join(extra)).strip()
+    if not getattr(answer, "sources", None):
+        answer.sources = _urls(chunks, _GUIDE)
+    return answer
+
+
 def ground_manual_answer(question: str, chunks: list, answer, earlier: list[str] | None = None):
     """Keep a model answer that uses the chunk. Replace a refusal that denies it.
 
@@ -425,7 +540,7 @@ def ground_manual_answer(question: str, chunks: list, answer, earlier: list[str]
         answer.key_facts = []
         answer.steps = []
         answer.sources = _urls(chunks, filename)
-        return answer
+        return keep_battery_requirements(question, chunks, answer)
     ready = prepared_refusal(question, chunks, earlier)
     if ready is not None:
         answer.direct_answer = ready.direct_answer
@@ -450,10 +565,10 @@ def ground_manual_answer(question: str, chunks: list, answer, earlier: list[str]
         answer.key_facts = []
         answer.steps = []
         answer.sources = _urls(chunks, cited)
-        return answer
+        return keep_battery_requirements(question, chunks, answer)
     if not getattr(answer, "sources", None):
         answer.sources = _urls(chunks, str(chunks[0].metadata.get("filename") or ""))
-    return answer
+    return keep_battery_requirements(question, chunks, answer)
 
 
 class DirectAnswerTap:

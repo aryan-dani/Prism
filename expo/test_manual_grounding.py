@@ -6,9 +6,21 @@ import unittest
 
 from pathlib import Path
 
-from expo.manuals import DirectAnswerTap, ground_manual_answer, prepared_refusal, product_for
+from expo.manuals import (
+    DirectAnswerTap,
+    ground_manual_answer,
+    pick_manual_chunks,
+    prepared_refusal,
+    product_for,
+)
 from expo.support import _source_list
 from expo.workflow import _refuse_cross_product, retrieve_manuals
+
+
+class _Chunk:
+    def __init__(self, text: str, filename: str) -> None:
+        self.text = text
+        self.metadata = {"filename": filename, "source_url": f"expo://corpus/{filename}"}
 
 
 class _Answer:
@@ -186,6 +198,62 @@ class ManualGroundingTest(unittest.TestCase):
             self.assertTrue(chunks, question)
             self.assertIn(filename.lower(), str(chunks[0].metadata.get("filename") or "").lower())
             self.assertIn(needle, blob)
+
+    def test_battery_replacement_keeps_the_cell_and_the_mix_warning(self) -> None:
+        question = "How do I replace the batteries in the smart bathroom fan remote?"
+        chosen = pick_manual_chunks(question, retrieve_manuals(question))
+        blob = "\n".join(chunk.text for chunk in chosen)
+        self.assertTrue(chosen)
+        self.assertTrue(all(chunk.metadata.get("filename") == "SFCQuickStartGuide.pdf" for chunk in chosen))
+        self.assertIn("docking plate", blob.lower())
+        self.assertIn("CR2032 3V lithium", blob)
+        self.assertIn("Do not mix old and new batteries", blob)
+        steps = _Chunk(
+            "Remove the remote control from the docking plate. "
+            "Open the battery compartment on the remote control by sliding the battery cover upwards. "
+            "Remove the batteries. "
+            "Install the replacement batteries. "
+            "Reinstall the battery cover to the battery compartment. "
+            "Place the remote control back on the docking plate.",
+            "SFCQuickStartGuide.pdf",
+        )
+        warning = _Chunk(
+            "Replacement batteries must match the existing CR2032 3V lithium battery type.\n"
+            "Do not mix old and new batteries, different brands or types of batteries, "
+            "such as alkaline, carbon-zinc, or rechargeable batteries.",
+            "SFCQuickStartGuide.pdf",
+        )
+        answer = ground_manual_answer(
+            question,
+            [steps, warning],
+            _Answer(
+                "Remove the remote control from the docking plate. Install the replacement batteries.",
+                no_answer=False,
+            ),
+        )
+        self.assertIn("docking plate", answer.direct_answer.lower())
+        self.assertIn("Place the remote control back on the docking plate.", answer.direct_answer)
+        self.assertIn("CR2032 3V lithium", answer.direct_answer)
+        self.assertIn("Do not mix old and new batteries", answer.direct_answer)
+        self.assertNotIn("screwdriver", answer.direct_answer.lower())
+        kept = _refuse_cross_product(question, answer, [steps, warning])
+        self.assertFalse(kept.no_answer)
+        self.assertIn("CR2032", kept.direct_answer)
+
+    def test_battery_answer_does_not_invent_the_cell_without_that_chunk(self) -> None:
+        question = "How do I replace the batteries in the smart bathroom fan remote?"
+        steps = _Chunk(
+            "Remove the remote control from the docking plate.\nInstall the replacement batteries.",
+            "SFCQuickStartGuide.pdf",
+        )
+        answer = ground_manual_answer(
+            question,
+            [steps],
+            _Answer("Remove the remote control from the docking plate.", no_answer=False),
+        )
+        self.assertIn("docking plate", answer.direct_answer.lower())
+        self.assertNotIn("CR2032", answer.direct_answer)
+        self.assertNotIn("mix old and new", answer.direct_answer.lower())
 
     def test_direct_answer_tap_reads_json_string(self) -> None:
         tap = DirectAnswerTap()

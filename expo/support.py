@@ -156,8 +156,8 @@ def _source_list(chunks: list, answer) -> list[dict]:
 
 def answer_question(question: str, *, model: str, on_token=None, on_replace=None, history=None) -> dict:
     from prism.core.answer import no_context_answer
-    from prism.ingest.chunk import count_tokens
 
+    from expo.manuals import pick_manual_chunks
     from expo.seams import generate, retrieve
 
     question = (question or "").strip()
@@ -169,16 +169,8 @@ def answer_question(question: str, *, model: str, on_token=None, on_replace=None
         for turn in (history or [])
         if turn.get("role") == "user" and str(turn.get("text") or "").strip()
     ]
-    picked = []
-    budget = 2800
-    for chunk in retrieve(question, earlier=earlier):
-        cost = count_tokens(chunk.text)
-        if picked and cost > budget:
-            break
-        picked.append(chunk)
-        budget -= cost
-        if budget < 400:
-            break
+    retrieved = list(retrieve(question, earlier=earlier))
+    picked = pick_manual_chunks(question, retrieved)
 
     if not picked:
         blank = no_context_answer(question, "customer_support")
