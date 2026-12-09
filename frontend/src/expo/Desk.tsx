@@ -10,8 +10,13 @@ type Props = {
 function reviewTicketId(): string | null {
   const hash = window.location.hash
   if (!hash.startsWith('#/review')) return null
-  const id = decodeURIComponent(hash.slice('#/review'.length).replace(/^\//, '')).trim()
-  return id || null
+  const raw = hash.slice('#/review'.length).replace(/^\//, '').trim()
+  if (!raw) return null
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return raw
+  }
 }
 
 export default function Desk({ warmNote, onHome }: Props) {

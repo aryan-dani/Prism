@@ -199,6 +199,7 @@ export default function PdfPreview({ fileUrl, title, highlight = '' }: Props) {
   useEffect(() => {
     let cancel = false
     let doc: PDFDocumentProxy | null = null
+    let loading: ReturnType<typeof pdfjs.getDocument> | null = null
     const host = scrollerRef.current
     if (!host || !fileUrl) return
 
@@ -212,7 +213,7 @@ export default function PdfPreview({ fileUrl, title, highlight = '' }: Props) {
       const mount = scrollerRef.current
       if (!mount) return
       try {
-        const loading = pdfjs.getDocument({ url: fileUrl, withCredentials: false })
+        loading = pdfjs.getDocument({ url: fileUrl, withCredentials: false })
         doc = await loading.promise
         if (cancel || scrollerRef.current !== mount) return
         setPageCount(doc.numPages)
@@ -312,7 +313,10 @@ export default function PdfPreview({ fileUrl, title, highlight = '' }: Props) {
     void paint()
     return () => {
       cancel = true
-      void doc?.destroy()
+      const open = doc
+      const task = loading
+      if (open) void open.destroy().catch(() => undefined)
+      else void task?.destroy().catch(() => undefined)
     }
   }, [fileUrl, highlight])
 

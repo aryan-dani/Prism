@@ -276,21 +276,24 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
       spaceDown.current = true
       speechRef.current?.hold()
     }
+    const stopHold = () => {
+      if (!spaceDown.current) return
+      spaceDown.current = false
+      speechRef.current?.release()
+    }
     const up = (event: KeyboardEvent) => {
       if (event.code !== 'Space' || !spaceDown.current) return
-      spaceDown.current = false
       event.preventDefault()
-      speechRef.current?.release()
+      stopHold()
     }
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
+    window.addEventListener('blur', stopHold)
     return () => {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
-      if (spaceDown.current) {
-        spaceDown.current = false
-        speechRef.current?.release()
-      }
+      window.removeEventListener('blur', stopHold)
+      stopHold()
     }
   }, [panel])
 

@@ -398,7 +398,8 @@ export default function App({
     setBusy(true)
     setDraft('')
     setPanel(null)
-    setMessages((prev) => [...prev, { id: uid(), role: 'user', content: message }])
+    const localId = uid()
+    setMessages((prev) => [...prev, { id: localId, role: 'user', content: message }])
     setStatus('Thinking…')
     try {
       const res = await chatStream(activeId, message, (label) => setStatus(label))
@@ -435,6 +436,8 @@ export default function App({
             : `Answered · ${domainLabel(res.domain) || 'general'} · ${res.confidence ?? 'n/a'} confidence${wf ? ` · ${wf}` : ''}`,
       )
     } catch (err) {
+      setMessages((prev) => prev.filter((item) => item.id !== localId))
+      setDraft(message)
       if (err instanceof AuthError) {
         onAuthLost?.()
         return

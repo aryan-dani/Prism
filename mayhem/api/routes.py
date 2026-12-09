@@ -19,7 +19,32 @@ from pydantic import BaseModel
 
 import json
 from queue import Empty, SimpleQueue
-from threading import Thread
+from threading import Lock, Thread
+
+_CHAT_BUSY: set[str] = set()
+_CHAT_GUARD = Lock()
+
+
+def _claim_chat(session_id: str) -> None:
+    """One answer at a time. A second tab must not interleave turns."""
+    with _CHAT_GUARD:
+        if session_id in _CHAT_BUSY:
+            raise HTTPException(409, "This conversation is already answering.")
+        _CHAT_BUSY.add(session_id)
+
+
+def _release_chat(session_id: str) -> None:
+    with _CHAT_GUARD:
+        _CHAT_BUSY.discard(session_id)
+
+
+def _clean_message(message: str) -> str:
+    text = (message or "").strip()
+    if not text:
+        raise HTTPException(400, "Message is empty")
+    if len(text) > 8000:
+        raise HTTPException(400, "Message is too long")
+    return text
 
 from prism.core.agent import handle_turn
 from prism.core.auth import (
@@ -375,8 +400,16 @@ def delete_upload(session_id: str, doc_id: str, user: AuthUser = Depends(get_cur
 
 @router.post("/sessions/{session_id}/chat", response_model=ChatResponse)
 def chat(session_id: str, req: ChatRequest, user: AuthUser = Depends(get_current_user)):
+    req.message = _clean_message(req.message)
     store, state = _require_session(session_id, user)
+    _claim_chat(session_id)
+    try:
+        return _chat_locked(session_id, req, store, state)
+    finally:
+        _release_chat(session_id)
 
+
+def _chat_locked(session_id: str, req: ChatRequest, store, state):
     was_first_exchange = len(state.turns) == 0
     prev_domain = state.active_domain
 
@@ -442,7 +475,9 @@ def chat_stream(session_id: str, req: ChatRequest, user: AuthUser = Depends(get_
 
     Does not stream partial answer tokens — CanonicalAnswer must validate fully first.
     """
+    req.message = _clean_message(req.message)
     store, state = _require_session(session_id, user)
+    _claim_chat(session_id)
 
     was_first_exchange = len(state.turns) == 0
     prev_domain = state.active_domain
@@ -479,9 +514,14 @@ def chat_stream(session_id: str, req: ChatRequest, user: AuthUser = Depends(get_
         except Exception as e:
             q.put(("error", {"message": str(e)[:500]}))
         finally:
+            _release_chat(session_id)
             q.put(None)
 
-    Thread(target=worker, daemon=True).start()
+    try:
+        Thread(target=worker, daemon=True).start()
+    except Exception:
+        _release_chat(session_id)
+        raise
 
     def event_gen():
         yield _sse("status", {"stage": "received"})

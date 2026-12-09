@@ -117,7 +117,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const text = await res.text()
-    throw new Error(text || res.statusText)
+    throw new Error(readableFailure(text, res.statusText || 'Request failed'))
   }
   return res.json() as Promise<T>
 }
@@ -130,7 +130,7 @@ export async function login(email: string, password: string) {
   })
   if (!res.ok) {
     const text = await res.text()
-    throw new Error(text || 'Login failed')
+    throw new Error(readableFailure(text, 'Login failed'))
   }
   const data = (await res.json()) as { token: string; email: string; name: string; role: string }
   storeAuth(data.token, { email: data.email, name: data.name, role: data.role })
@@ -239,12 +239,12 @@ export async function uploadDocument(sessionId: string, file: File): Promise<Upl
   if (!res.ok) {
     let detail = ''
     try {
-      const j = (await res.json()) as { detail?: string }
-      detail = j.detail ?? ''
+      const j = (await res.json()) as { detail?: unknown }
+      detail = typeof j.detail === 'string' ? j.detail : ''
     } catch {
       detail = await res.text()
     }
-    throw new Error(detail || res.statusText)
+    throw new Error(readableFailure(detail, res.statusText || 'Upload failed'))
   }
   return res.json() as Promise<UploadResponse>
 }
@@ -291,7 +291,7 @@ export async function chatStream(
     throw new AuthError()
   }
   if (!res.ok) {
-    throw new Error((await res.text()) || res.statusText)
+    throw new Error(readableFailure(await res.text(), res.statusText || 'Chat failed'))
   }
   if (!res.body) {
     throw new Error('No response body from chat stream')
@@ -351,7 +351,7 @@ export async function renderFormat(sessionId: string, format: string) {
     clearAuth()
     throw new AuthError()
   }
-  if (!res.ok) throw new Error(await res.text())
+  if (!res.ok) throw new Error(readableFailure(await res.text(), 'Could not render that format'))
   const type = res.headers.get('content-type') || ''
   if (type.includes('application/vnd.openxmlformats') || type.includes('octet-stream')) {
     const blob = await res.blob()
@@ -375,7 +375,7 @@ export async function downloadExcelBlob(sessionId: string): Promise<Blob> {
     clearAuth()
     throw new AuthError()
   }
-  if (!res.ok) throw new Error(await res.text())
+  if (!res.ok) throw new Error(readableFailure(await res.text(), 'Excel download failed'))
   return res.blob()
 }
 

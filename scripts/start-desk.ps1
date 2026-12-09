@@ -8,12 +8,13 @@
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts\start-desk.ps1
 #
-# Listeners this script may stop: 127.0.0.1:5173 (Vite) and
-# 127.0.0.1:8095 (Expo API) only. It does not stop Cursor,
+# If 5173 or 8095 is already answering, the script exits and does not
+# stop Vite or warm a model. A cold start may stop 127.0.0.1:5173 (Vite)
+# and 127.0.0.1:8095 (Expo API) only. It does not stop Cursor,
 # PerformanceMonitor, or anything on 5000, 3011, 5001, or 8091.
 # The model is warmed before those listeners are stopped. If SSH or
 # Ollama fails, the script exits and leaves an already running desk up.
-# It loads only qwen3.5:9b-q4_K_M and does not read or write
+# A cold start loads only qwen3.5:9b-q4_K_M and does not read or write
 # expo/bench/choice.json.
 
 $ErrorActionPreference = "Stop"
@@ -419,6 +420,12 @@ exit 0
 Write-Host ""
 Write-Host "Prism Expo desk" -ForegroundColor Cyan
 Write-Host ""
+
+$deskUp = Wait-HttpOk $healthUrl 2
+$uiUp = Wait-HttpOk $uiUrl 2
+if ($deskUp -or $uiUp) {
+    Fail "Expo is already listening on $uiUrl or $healthUrl. This script would stop Vite and warm qwen3.5:9b-q4_K_M, which unloads the resident model. Leave the running desk alone."
+}
 
 Invoke-ModelWarm
 Stop-DeskPorts
