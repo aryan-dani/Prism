@@ -103,6 +103,7 @@ export default function App({
   const fileInputRef = useRef<HTMLInputElement>(null)
   const draftTextareaRef = useRef<HTMLTextAreaElement>(null)
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const micKeepRef = useRef(false)
   const draftBaseRef = useRef('')
 
   const speechSupported = useMemo(() => typeof window !== 'undefined' && !!getSpeechRecognitionCtor(), [])
@@ -165,6 +166,7 @@ export default function App({
 
   useEffect(() => {
     return () => {
+      micKeepRef.current = false
       try {
         recognitionRef.current?.abort()
       } catch {
@@ -385,6 +387,7 @@ export default function App({
   }
 
   function stopListening() {
+    micKeepRef.current = false
     if (listening && recognitionRef.current) {
       recognitionRef.current.stop()
       setListening(false)
@@ -538,7 +541,9 @@ export default function App({
     utter.onend = () => setSpeakingId((id) => (id === m.id ? null : id))
     utter.onerror = () => setSpeakingId(null)
     setSpeakingId(m.id)
-    window.speechSynthesis.speak(utter)
+    const synth = window.speechSynthesis
+    if (synth.paused) synth.resume()
+    synth.speak(utter)
   }
 
   function toggleMic() {
@@ -548,11 +553,13 @@ export default function App({
       return
     }
     if (listening && recognitionRef.current) {
+      micKeepRef.current = false
       recognitionRef.current.stop()
       setListening(false)
       return
     }
     draftBaseRef.current = draft.trim()
+    micKeepRef.current = true
     const rec = new Ctor()
     recognitionRef.current = rec
     rec.continuous = true
@@ -576,11 +583,31 @@ export default function App({
       setDraft(combined)
     }
     rec.onerror = (ev) => {
-      setListening(false)
-      if (ev.error === 'not-allowed') setStatus('Microphone permission denied')
-      else if (ev.error !== 'aborted') setStatus(`Voice input error: ${ev.error ?? 'unknown'}`)
+      if (ev.error === 'not-allowed') {
+        micKeepRef.current = false
+        setListening(false)
+        setStatus('Microphone permission denied')
+        return
+      }
+      if (ev.error === 'aborted' || ev.error === 'no-speech') return
+      setStatus(`Voice input error: ${ev.error ?? 'unknown'}`)
     }
-    rec.onend = () => setListening(false)
+    rec.onend = () => {
+      if (!micKeepRef.current || recognitionRef.current !== rec) {
+        if (recognitionRef.current === rec) setListening(false)
+        return
+      }
+      // Chrome ends the session on a pause even when continuous is set.
+      window.setTimeout(() => {
+        if (!micKeepRef.current || recognitionRef.current !== rec) return
+        try {
+          rec.start()
+        } catch {
+          micKeepRef.current = false
+          setListening(false)
+        }
+      }, 200)
+    }
     try {
       rec.start()
       setListening(true)
