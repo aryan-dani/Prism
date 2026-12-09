@@ -476,7 +476,12 @@ export type ExpoConfig = {
   source: string
 }
 
-export type ExpoSource = { title: string; source_url: string }
+export type ExpoSource = {
+  title: string
+  source_url: string
+  passage?: string
+  highlight?: string
+}
 
 export type ExpoTurn = {
   id: string
@@ -546,6 +551,17 @@ export type ExpoCase = {
   status: 'thinking' | 'open' | 'answered' | 'offer' | 'ticket' | string
   preview: string
   turns?: ExpoTurn[]
+}
+
+export function fetchManualPassage(sourceUrl: string, hint: string) {
+  const params = new URLSearchParams({ source_url: sourceUrl, hint: hint.slice(0, 600) })
+  return expoFetch<{ title: string; source_url: string; passage: string; highlight: string }>(
+    `/manuals/passage?${params.toString()}`,
+  )
+}
+
+export function manualFileUrl(sourceUrl: string): string {
+  return `/expo-api/manuals/file?source_url=${encodeURIComponent(sourceUrl)}`
 }
 
 export function getExpoConfig() {

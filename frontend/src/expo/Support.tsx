@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { ExpoSource } from '../api'
 import {
   askExpoCaseStream,
   createExpoCase,
@@ -7,6 +8,8 @@ import {
   getExpoConfig,
   listExpoCases,
   raiseExpoTicket,
+  fetchManualPassage,
+  manualFileUrl,
   renderExpoFormat,
   type ExpoCase,
   type ExpoConfig,
@@ -48,6 +51,35 @@ function formatWhen(iso: string): string {
     minute: '2-digit',
   }).format(date)
   return `${clock} IST`
+}
+
+function threadProse(text: string): string {
+  const kept: string[] = []
+  for (const block of text.split(/\n\n+/)) {
+    const lines = block
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+    if (!lines.length) continue
+    const keyed = lines.every((line) => /^[^:\n]{1,48}:\s+\S/.test(line))
+    const numbered = lines.every((line) => /^\d+\.\s+\S/.test(line))
+    const manual = lines.every((line) => /^Manual:/.test(line))
+    if (keyed || numbered || manual) continue
+    kept.push(lines.join('\n'))
+  }
+  return kept.join('\n\n').trim() || text.trim()
+}
+
+function markedPassage(passage: string, highlight: string) {
+  if (!highlight || !passage.includes(highlight)) return passage
+  const index = passage.indexOf(highlight)
+  return (
+    <>
+      {passage.slice(0, index)}
+      <mark>{highlight}</mark>
+      {passage.slice(index + highlight.length)}
+    </>
+  )
 }
 
 function manualChip(source: { title?: string; source_url?: string }): string {
@@ -95,6 +127,13 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
   const [awaitingToken, setAwaitingToken] = useState(false)
   const [formatView, setFormatView] = useState<{ turnId: string; format: string; content: string } | null>(null)
   const [formatBusy, setFormatBusy] = useState<string | null>(null)
+  const [reader, setReader] = useState<{
+    title: string
+    passage: string
+    highlight: string
+    fileUrl: string
+    showFile: boolean
+  } | null>(null)
 
   const activeIdRef = useRef<string | null>(null)
   const revisions = useRef<Record<string, number>>({})
@@ -458,6 +497,32 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
     }
   }
 
+  async function openManual(source: ExpoSource, hint: string) {
+    let passage = source.passage || ''
+    let highlight = source.highlight || ''
+    if (!passage) {
+      try {
+        const found = await fetchManualPassage(source.source_url, hint)
+        passage = found.passage || ''
+        highlight = found.highlight || ''
+      } catch (err) {
+        setStatus(err instanceof Error ? err.message : 'That manual did not keep a cited passage.')
+        return
+      }
+    }
+    if (!passage || (highlight && !passage.includes(highlight))) {
+      setStatus('That reply did not keep a cited passage from the manual.')
+      return
+    }
+    setReader({
+      title: manualChip(source),
+      passage,
+      highlight,
+      fileUrl: manualFileUrl(source.source_url),
+      showFile: source.source_url.toLowerCase().endsWith('.pdf'),
+    })
+  }
+
   async function raise(turnId: string) {
     if (!activeId || raising) return
     const caseId = activeId
@@ -608,43 +673,53 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
                 <span className="who">{turn.role === 'user' ? 'Customer' : 'Expo desk'}</span>
                 <time dateTime={turn.at}>{formatWhen(turn.at)}</time>
               </header>
-              <p role={turn.error ? 'alert' : undefined}>{turn.text}</p>
+              <p role={turn.error ? 'alert' : undefined}>{threadProse(turn.text)}</p>
               {turn.role === 'support' && !turn.error && (
-                <div className="desk-actions" role="toolbar" aria-label="Same answer, five formats">
-                  {turn.canonical &&
-                    FORMATS.map((fmt) => (
+                <div className="desk-actions">
+                  {turn.canonical && (
+                    <div className="desk-segments" role="toolbar" aria-label="Same answer, five formats">
+                      {FORMATS.map((fmt) => (
+                        <button
+                          key={fmt.id}
+                          type="button"
+                          className={`format-btn format-${fmt.id}${formatView?.turnId === turn.id && formatView.format === fmt.id ? ' is-active' : ''}`}
+                          disabled={formatBusy !== null}
+                          onClick={() => void openFormat(turn, fmt.id)}
+                        >
+                          {formatBusy === `${turn.id}:${fmt.id}` ? '…' : fmt.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <div className="desk-action-meta">
+                    {turn.sources?.map((source) => {
+                      const label = manualChip(source)
+                      if (!label || label.includes('expo://')) return null
+                      return (
+                        <button
+                          type="button"
+                          className="chip source"
+                          key={source.source_url || label}
+                          onClick={() => void openManual(source, turn.text)}
+                        >
+                          {label}
+                        </button>
+                      )
+                    })}
+                    {turn.confidence && (
+                      <span className={`chip conf ${confidenceTone(turn.confidence)}`}>{turn.confidence} confidence</span>
+                    )}
+                    {!turn.ticket_id && (
                       <button
-                        key={fmt.id}
                         type="button"
-                        className={`format-btn format-${fmt.id}${formatView?.turnId === turn.id && formatView.format === fmt.id ? ' is-active' : ''}`}
-                        disabled={formatBusy !== null}
-                        onClick={() => void openFormat(turn, fmt.id)}
+                        className="desk-raise"
+                        disabled={raising === turn.id}
+                        onClick={() => void raise(turn.id)}
                       >
-                        {formatBusy === `${turn.id}:${fmt.id}` ? '…' : fmt.label}
+                        {raising === turn.id ? 'Raising…' : 'Raise a ticket'}
                       </button>
-                    ))}
-                  {turn.sources?.map((source) => {
-                    const label = manualChip(source)
-                    if (!label || label.includes('expo://')) return null
-                    return (
-                      <span className="chip source" key={source.source_url || label}>
-                        {label}
-                      </span>
-                    )
-                  })}
-                  {turn.confidence && (
-                    <span className={`chip conf ${confidenceTone(turn.confidence)}`}>{turn.confidence} confidence</span>
-                  )}
-                  {!turn.ticket_id && (
-                    <button
-                      type="button"
-                      className="desk-raise"
-                      disabled={raising === turn.id}
-                      onClick={() => void raise(turn.id)}
-                    >
-                      {raising === turn.id ? 'Raising…' : 'Raise a ticket'}
-                    </button>
-                  )}
+                    )}
+                  </div>
                 </div>
               )}
               {formatView?.turnId === turn.id && (
@@ -728,7 +803,7 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
                 .map((turn) => (
                   <article key={turn.id} className={`voice-line ${turn.role === 'user' ? 'is-you' : 'is-desk'}`}>
                     <span className="who">{turn.role === 'user' ? 'You' : 'Desk'}</span>
-                    <p>{turn.text}</p>
+                    <p>{threadProse(turn.text)}</p>
                   </article>
                 ))}
               {heard.trim() && (
@@ -752,6 +827,21 @@ export default function Support({ warmNote, onHome, onReview }: Props) {
             {!canSpeak && <p className="voice-hint">This browser will not speak replies. The text still appears on the case.</p>}
           </div>
         </section>
+
+        {reader && panel === 'case' && (
+          <section className="manual-reader" aria-label={reader.title}>
+            <header>
+              <h2>{reader.title}</h2>
+              <button type="button" onClick={() => setReader(null)}>
+                Close
+              </button>
+            </header>
+            {reader.showFile && (
+              <iframe title={reader.title} src={reader.fileUrl} />
+            )}
+            <p className="manual-passage">{markedPassage(reader.passage, reader.highlight)}</p>
+          </section>
+        )}
 
         <form
           className="desk-reply"

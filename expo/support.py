@@ -108,25 +108,80 @@ def hide_internal_paths(answer, chunks: list | None = None):
 
 
 def _present(answer) -> str:
-    parts = [answer.direct_answer.strip()]
-    facts: list[str] = []
-    for fact in answer.key_facts:
-        value = fact.value
-        unit = fact.unit or ""
-        if unit and unit.lower() not in value.lower():
-            value = f"{value} {unit}".strip()
-        facts.append(f"{fact.label}: {value}")
-    if facts:
-        parts.append("\n".join(facts))
-    if answer.steps:
-        parts.append("\n".join(f"{index}. {step}" for index, step in enumerate(answer.steps, 1)))
-    if answer.caveats and not answer.no_answer:
-        parts.append("Note: " + " ".join(answer.caveats))
-    text = "\n\n".join(part for part in parts if part).strip()
-    missing = [source for source in (answer.sources or []) if source and source not in text]
-    if missing:
-        text = f"{text}\n\nManual: {', '.join(missing)}".strip()
+    """One prose answer. Key facts and numbered steps stay on the canonical object for the other formats."""
+    text = (answer.direct_answer or "").strip()
+    extra = []
+    for caveat in answer.caveats or []:
+        line = (caveat or "").strip()
+        if line and line.lower() not in text.lower():
+            extra.append(line)
+    if extra and not answer.no_answer:
+        text = f"{text}\n\n{' '.join(extra)}".strip()
     return text
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]{4,}", (text or "").lower()))
+
+
+def _sentences(text: str) -> list[str]:
+    flat = re.sub(r"\s+", " ", text or "").strip()
+    return [part.strip() for part in re.findall(r"[^.!?]+[.!?]", flat) if len(part.strip()) > 24]
+
+
+def cited_passage(chunk_text: str, hint: str) -> tuple[str, str]:
+    """A window of the retrieved chunk, and one sentence from that chunk to mark."""
+    body = re.sub(r"^\[[^\]]+\]\s*", "", chunk_text or "").strip()
+    flat = re.sub(r"\s+", " ", body).strip()
+    sentences = _sentences(flat)
+    highlight = ""
+    if sentences:
+        hint_words = _words(hint)
+        ranked = sorted(sentences, key=lambda sentence: len(_words(sentence) & hint_words), reverse=True)
+        if hint_words and len(_words(ranked[0]) & hint_words) >= 2:
+            highlight = ranked[0]
+        else:
+            highlight = sentences[0]
+    if highlight and highlight in flat:
+        start = max(0, flat.find(highlight) - 320)
+        end = min(len(flat), flat.find(highlight) + len(highlight) + 320)
+        passage = flat[start:end].strip()
+    else:
+        passage = flat[:900].strip()
+    if highlight and highlight not in passage:
+        passage = highlight
+    return passage, highlight
+
+
+def _chunk_url(chunk) -> str:
+    meta = getattr(chunk, "metadata", None) or {}
+    return str(meta.get("source_url") or "").strip()
+
+
+def _chunk_title(chunk) -> str:
+    meta = getattr(chunk, "metadata", None) or {}
+    return str(meta.get("filename") or meta.get("title") or "Manual")
+
+
+def _best_passage(chunks: list, source: str, hint: str) -> tuple[str, str]:
+    matches = [
+        chunk
+        for chunk in chunks
+        if _chunk_url(chunk) == source or _chunk_title(chunk) == source
+    ]
+    if not matches:
+        return "", ""
+    best = max(matches, key=lambda chunk: len(_words(getattr(chunk, "text", "") or "") & _words(hint)))
+    return cited_passage(getattr(best, "text", "") or "", hint)
+
+
+def _with_passage(chunks: list, info: dict, hint: str) -> dict:
+    passage, highlight = _best_passage(chunks, info.get("source_url") or info.get("title") or "", hint)
+    if not passage:
+        passage, highlight = _best_passage(chunks, info.get("title") or "", hint)
+    if passage:
+        return {**info, "passage": passage, "highlight": highlight}
+    return info
 
 
 def _source_list(chunks: list, answer) -> list[dict]:
@@ -139,6 +194,7 @@ def _source_list(chunks: list, answer) -> list[dict]:
             "title": str(chunk.metadata.get("filename") or chunk.metadata.get("title") or "Manual"),
             "source_url": url,
         }
+    hint = getattr(answer, "direct_answer", "") or ""
     chosen = [str(url).strip() for url in (getattr(answer, "sources", None) or []) if str(url).strip()]
     by_title = {info["title"]: info for info in by_url.values()}
     if chosen:
@@ -146,12 +202,56 @@ def _source_list(chunks: list, answer) -> list[dict]:
         for item in chosen:
             info = by_url.get(item) or by_title.get(item)
             if info and info not in picked:
-                picked.append(info)
+                picked.append(_with_passage(chunks, info, hint))
         if picked:
             return picked
     if getattr(answer, "no_answer", False):
         return []
-    return list(by_url.values())
+    return [_with_passage(chunks, info, hint) for info in by_url.values()]
+
+
+def passage_for_source(source_url: str, hint: str = "") -> dict:
+    """Read the indexed chunk for a manual the desk already retrieved. Does not re-rank the question."""
+    import pickle
+
+    from expo.workflow import INDEX
+
+    name = Path(source_url or "").name
+    if not name or name in {".", ".."}:
+        raise ValueError("missing manual")
+    with INDEX.open("rb") as handle:
+        data = pickle.load(handle)
+
+    class _Chunk:
+        def __init__(self, text: str, meta: dict) -> None:
+            self.text = text
+            self.metadata = meta
+
+    chunks = []
+    for text, meta in zip(data.get("docs") or [], data.get("metadatas") or []):
+        if not isinstance(meta, dict):
+            continue
+        if meta.get("source_url") == source_url or meta.get("filename") == name:
+            chunks.append(_Chunk(text or "", meta))
+    if not chunks:
+        raise ValueError("that manual has no indexed passage")
+    info = {
+        "title": str(chunks[0].metadata.get("filename") or name),
+        "source_url": str(chunks[0].metadata.get("source_url") or source_url),
+    }
+    return _with_passage(chunks, info, hint)
+
+
+def corpus_file(source_url: str) -> Path:
+    name = Path(source_url or "").name
+    root = (EXPO_ROOT / "corpus").resolve()
+    for path in (root / "public" / name, root / name):
+        resolved = path.resolve()
+        if root not in resolved.parents and resolved != root:
+            continue
+        if resolved.is_file():
+            return resolved
+    raise ValueError("that manual is not on this desk")
 
 
 def answer_question(question: str, *, model: str, on_token=None, on_replace=None, history=None) -> dict:

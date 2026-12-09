@@ -415,7 +415,8 @@ class TicketFlowTest(unittest.TestCase):
         )
         shown = _present(hide_internal_paths(CanonicalAnswer.model_validate(raw.model_dump())))
         self._assert_no_internal_path(shown, title)
-        self.assertIn("Manual", shown)
+        self.assertNotIn("Battery Type:", shown)
+        self.assertNotIn("1. Read", shown)
         titled = _present(
             CanonicalAnswer.model_validate(
                 {
@@ -428,7 +429,9 @@ class TicketFlowTest(unittest.TestCase):
                 }
             )
         )
-        self._assert_no_internal_path(titled, title)
+        self.assertNotIn("expo://", titled.lower())
+        self.assertIn("CR2032", titled)
+        self.assertNotIn("Manual:", titled)
 
         created = create_conversation()
         with desk.LOCK:
@@ -459,6 +462,19 @@ class TicketFlowTest(unittest.TestCase):
             if value is not None
         )
         self._assert_no_internal_path(cells, title)
+
+    def test_cited_passage_marks_a_sentence_from_the_chunk(self) -> None:
+        from expo.support import cited_passage
+
+        chunk = (
+            "[SFCQuickStartGuide.pdf]\n"
+            "Humidity. Hold the fan button for 3 seconds until the beep. "
+            "Waiting 3 seconds after the last press saves the setting."
+        )
+        passage, highlight = cited_passage(chunk, "hold the fan button for 3 seconds until the beep")
+        self.assertIn(highlight, passage)
+        self.assertIn("fan button", highlight.lower())
+        self.assertIn(highlight, passage)
 
 
 if __name__ == "__main__":

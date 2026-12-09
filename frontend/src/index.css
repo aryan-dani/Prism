@@ -2271,25 +2271,36 @@ a:focus-visible {
   line-height: 1.45;
 }
 
+.desk-queue,
 .desk-queue-list,
-.desk-log,
-.voice-transcript {
+.desk-log {
   scrollbar-width: thin;
   scrollbar-color: #b7b0a0 transparent;
 }
 
+.desk-queue::-webkit-scrollbar,
 .desk-queue-list::-webkit-scrollbar,
-.desk-log::-webkit-scrollbar,
-.voice-transcript::-webkit-scrollbar {
+.desk-log::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
+.desk-queue::-webkit-scrollbar-thumb,
 .desk-queue-list::-webkit-scrollbar-thumb,
-.desk-log::-webkit-scrollbar-thumb,
-.voice-transcript::-webkit-scrollbar-thumb {
+.desk-log::-webkit-scrollbar-thumb {
   background: #b7b0a0;
   border-radius: 999px;
+}
+
+.voice-transcript {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.voice-transcript::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 .desk-queue-list {
@@ -2308,9 +2319,13 @@ a:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1fr) max-content;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.35rem;
   min-width: 0;
-  overflow: hidden;
+  padding: 0.2rem 0.35rem 0.2rem 0.15rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel-strong);
+  box-shadow: 0 1px 0 rgba(28, 36, 32, 0.03);
 }
 
 .desk-case-row.is-active .desk-case-link,
@@ -2386,17 +2401,40 @@ a:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
-  margin-top: 0.75rem;
+  gap: 0.65rem 0.85rem;
+  margin-top: 0.85rem;
   max-width: 100%;
 }
 
-.desk-formats {
-  display: contents;
+.desk-segments {
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.desk-segments .format-btn {
+  border-radius: 0;
+  border-right: 1px solid var(--line);
+  background: transparent;
+}
+
+.desk-segments .format-btn:last-child {
+  border-right: 0;
+}
+
+.desk-segments .format-btn.is-active {
+  background: var(--ink);
+  color: var(--panel-strong);
 }
 
 .desk-action-meta {
-  display: contents;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
 }
 
 .desk-actions .chip.source {
@@ -2576,6 +2614,19 @@ a:focus-visible {
   box-shadow: 0 16px 40px rgba(15, 92, 76, 0.16);
 }
 
+.voice-orb.is-idle .voice-orb-core {
+  animation: voice-idle 4.8s ease-in-out infinite;
+}
+
+.voice-orb.is-listening .voice-orb-ring-outer {
+  border-color: rgba(15, 92, 76, 0.85);
+  animation: voice-expand 1.5s ease-out infinite;
+}
+
+.voice-orb.is-speaking .voice-orb-core {
+  animation: voice-speak 0.72s ease-in-out infinite;
+}
+
 .voice-orb.is-listening .voice-orb-ring {
   animation: voice-ring 1.8s ease-in-out infinite;
   border-color: rgba(15, 92, 76, 0.7);
@@ -2632,6 +2683,60 @@ a:focus-visible {
   color: #fffaf6;
 }
 
+.manual-reader {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0.6rem 0;
+  padding: 0.8rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--panel-strong);
+  max-height: 46vh;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #b7b0a0 transparent;
+}
+
+.manual-reader header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.manual-reader h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.manual-reader header button {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: 999px;
+  padding: 0.3rem 0.7rem;
+}
+
+.manual-reader iframe {
+  width: 100%;
+  height: 24vh;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+}
+
+.manual-passage {
+  margin: 0;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.manual-passage mark {
+  background: #f3e2c4;
+  color: inherit;
+  padding: 0 0.12rem;
+  border-radius: 4px;
+}
+
 .voice-transcript {
   width: min(40rem, 100%);
   flex: 1;
@@ -2677,6 +2782,21 @@ a:focus-visible {
   color: var(--muted);
   text-align: center;
   line-height: 1.45;
+}
+
+@keyframes voice-idle {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.045); }
+}
+
+@keyframes voice-expand {
+  0% { transform: scale(0.96); opacity: 0.85; }
+  100% { transform: scale(1.14); opacity: 0; }
+}
+
+@keyframes voice-speak {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.14); }
 }
 
 @keyframes voice-ring {

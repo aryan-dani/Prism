@@ -17,7 +17,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 EXPO_ROOT = Path(__file__).resolve().parent
@@ -89,6 +89,28 @@ def _free_gb(vram_bytes: int) -> float | None:
     if vram_bytes <= 0:
         return None
     return round((16 * 1024**3 - vram_bytes) / (1024**3), 2)
+
+
+@app.get("/manuals/passage")
+def manual_passage(source_url: str, hint: str = ""):
+    from expo.support import passage_for_source
+
+    try:
+        return passage_for_source(source_url, hint)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/manuals/file")
+def manual_file(source_url: str):
+    from expo.support import corpus_file
+
+    try:
+        path = corpus_file(source_url)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    media = "application/pdf" if path.suffix.lower() == ".pdf" else "text/plain"
+    return FileResponse(path, media_type=media, filename=path.name)
 
 
 @app.get("/health")
