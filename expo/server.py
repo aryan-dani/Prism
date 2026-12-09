@@ -136,7 +136,13 @@ def manual_file(source_url: str):
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
     media = "application/pdf" if path.suffix.lower() == ".pdf" else "text/plain"
-    return FileResponse(path, media_type=media, filename=path.name)
+    # Inline so the desk can preview the PDF in-app instead of forcing a download.
+    return FileResponse(
+        path,
+        media_type=media,
+        filename=path.name,
+        content_disposition_type="inline",
+    )
 
 
 @app.get("/health")

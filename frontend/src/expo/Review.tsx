@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   deleteAllExpoTickets,
   deleteExpoTicket,
@@ -71,8 +71,10 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
   const [threadNote, setThreadNote] = useState('')
   const [config, setConfig] = useState<ExpoConfig | null>(null)
   const [savingFloor, setSavingFloor] = useState(false)
+  const [rankOpen, setRankOpen] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [status, setStatus] = useState('Checking the reviewer sign-in…')
+  const rankRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const stored = getStoredExpoReviewer()
@@ -118,6 +120,22 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
       cancel = true
     }
   }, [reviewer])
+
+  useEffect(() => {
+    if (!rankOpen) return
+    function onPointer(event: MouseEvent) {
+      if (!rankRef.current?.contains(event.target as Node)) setRankOpen(false)
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') setRankOpen(false)
+    }
+    document.addEventListener('mousedown', onPointer)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onPointer)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [rankOpen])
 
   useEffect(() => {
     if (!reviewer || !ticketId) {
@@ -189,6 +207,8 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
   }
 
   async function saveFloor(next: string) {
+    setRankOpen(false)
+    if (config?.confidence_threshold === next) return
     setSavingFloor(true)
     try {
       const saved = await setExpoThreshold(next)
@@ -386,38 +406,46 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
           })}
         </div>
         <div className="desk-floor">
-          <p className="section-label">Confidence floor</p>
-          {config ? (
-            <label className="field">
-              Rank
-              <select
-                aria-label="Confidence floor"
-                value={config.confidence_threshold}
-                disabled={savingFloor}
-                onChange={(event) => void saveFloor(event.target.value)}
-              >
-                {orderedRanks(config).map((rank) => (
-                  <option key={rank} value={rank}>
-                    {rank}
-                  </option>
-                ))}
-              </select>
-              <p className="desk-floor-value">{config.confidence_threshold}</p>
-            </label>
-          ) : (
-            <p className="desk-note">The desk config is still loading.</p>
-          )}
-          <p className="desk-note">
+          <div className="desk-floor-row">
+            <p className="section-label">Confidence floor</p>
+            {config ? (
+              <div className="desk-rank" ref={rankRef}>
+                <button
+                  type="button"
+                  className="desk-rank-trigger"
+                  aria-label="Confidence floor"
+                  aria-haspopup="listbox"
+                  aria-expanded={rankOpen}
+                  disabled={savingFloor}
+                  onClick={() => setRankOpen((open) => !open)}
+                >
+                  <span>{config.confidence_threshold}</span>
+                  <span className="desk-rank-caret" aria-hidden="true" />
+                </button>
+                {rankOpen && (
+                  <ul className="desk-rank-menu" role="listbox" aria-label="Rank">
+                    {orderedRanks(config).map((rank) => (
+                      <li key={rank} role="option" aria-selected={rank === config.confidence_threshold}>
+                        <button
+                          type="button"
+                          className={`desk-rank-option${rank === config.confidence_threshold ? ' is-active' : ''}`}
+                          onClick={() => void saveFloor(rank)}
+                        >
+                          {rank}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : (
+              <p className="desk-note">Loading…</p>
+            )}
+          </div>
+          <p className="desk-note desk-floor-hint">
             {config?.confidence_threshold === 'none'
-              ? 'The floor is none. A cited answer stands even when confidence is low.'
-              : `Below ${config?.confidence_threshold ?? 'the floor'}, the desk does not guess.`}
-          </p>
-        </div>
-        <div className="desk-floor">
-          <p className="section-label">Delivery</p>
-          <p className="desk-note">
-            The summary is what the Kohler team would receive. This adapter keeps the local outbox. It does not send
-            email.
+              ? 'Cited answers stand at any confidence. Local outbox only — no email.'
+              : `Below ${config?.confidence_threshold ?? 'the floor'}, no guess. Local outbox only — no email.`}
           </p>
         </div>
       </aside>

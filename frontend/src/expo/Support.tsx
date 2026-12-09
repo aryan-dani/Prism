@@ -20,6 +20,7 @@ import {
 import FormatPanel from '../mayhem/FormatPanel'
 import { readableFailure } from './failureText'
 import { createLiveSpeech, type LiveSpeech } from './liveSpeech'
+import { manualDisplayName } from './manualLabels'
 import { caseRowCopy, caseStatusLabel } from './queueCopy'
 import { EXPO_SUGGESTIONS } from './suggestions'
 
@@ -66,27 +67,50 @@ function threadProse(text: string): string {
   return kept.join('\n\n').trim() || text.trim()
 }
 
-function markedPassage(passage: string, highlight: string) {
-  if (!highlight || !passage.includes(highlight)) return passage
+function isSafetyBoilerplate(text: string): boolean {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  if (!flat) return true
+  const hits = (flat.match(/WARNING:|Risk of personal injury|poison control|incinerate|dispose of batteries/gi) || [])
+    .length
+  const sentences = Math.max(1, (flat.match(/[.!?]/g) || []).length)
+  return hits >= 1 && hits * 2 >= sentences
+}
+
+function clipContext(text: string, edge: 'before' | 'after', max = 140): string {
+  const flat = text.replace(/\s+/g, ' ').trim()
+  if (!flat || isSafetyBoilerplate(flat)) return ''
+  const sentences = flat
+    .split(/(?<=\.)\s+/)
+    .filter((sentence) => sentence && !/WARNING:|Risk of personal injury|poison control/i.test(sentence))
+  if (!sentences.length) return ''
+  let clean = edge === 'before' ? sentences.slice(-2).join(' ') : sentences.slice(0, 2).join(' ')
+  clean = clean.trim()
+  if (!clean) return ''
+  if (clean.length <= max) return clean
+  if (edge === 'before') return `…${clean.slice(-max).trimStart()}`
+  return `${clean.slice(0, max).trimEnd()}…`
+}
+
+function CitedPassage({ passage, highlight }: { passage: string; highlight: string }) {
+  if (!highlight || !passage.includes(highlight)) {
+    return <p className="manual-passage">{passage}</p>
+  }
   const index = passage.indexOf(highlight)
+  const before = clipContext(passage.slice(0, index), 'before')
+  const after = clipContext(passage.slice(index + highlight.length), 'after')
   return (
-    <>
-      {passage.slice(0, index)}
-      <mark>{highlight}</mark>
-      {passage.slice(index + highlight.length)}
-    </>
+    <div className="manual-cite-body">
+      {before ? <p className="manual-context">{before}</p> : null}
+      <p className="manual-hit">
+        <mark>{highlight}</mark>
+      </p>
+      {after ? <p className="manual-context">{after}</p> : null}
+    </div>
   )
 }
 
 function manualChip(source: { title?: string; source_url?: string }): string {
-  const title = (source.title || '').trim()
-  if (title && !title.includes('expo://') && !title.includes('corpus/')) return title
-  const tail = (source.source_url || title).split('/').filter(Boolean).pop() || ''
-  try {
-    return decodeURIComponent(tail) || 'Manual'
-  } catch {
-    return tail || 'Manual'
-  }
+  return manualDisplayName(source)
 }
 
 function confidenceTone(confidence?: string | null): string {
@@ -129,9 +153,11 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
     passage: string
     highlight: string
     fileUrl: string
+    previewSrc: string
     showFile: boolean
   } | null>(null)
 
+  const previewBlobRef = useRef<string | null>(null)
   const activeIdRef = useRef<string | null>(null)
   const revisions = useRef<Record<string, number>>({})
   const bodies = useRef<Record<string, ExpoCase>>({})
@@ -540,6 +566,14 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
     }
   }
 
+  function closeReader() {
+    if (previewBlobRef.current) {
+      URL.revokeObjectURL(previewBlobRef.current)
+      previewBlobRef.current = null
+    }
+    setReader(null)
+  }
+
   async function openManual(source: ExpoSource, hint: string) {
     let passage = source.passage || ''
     let highlight = source.highlight || ''
@@ -557,12 +591,29 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
       setStatus('That reply did not keep a cited passage from the manual.')
       return
     }
+    const fileUrl = manualFileUrl(source.source_url)
+    const showFile = source.source_url.toLowerCase().endsWith('.pdf')
+    let previewSrc = showFile ? `${fileUrl}#view=FitH` : fileUrl
+    if (showFile) {
+      try {
+        const response = await fetch(fileUrl)
+        if (!response.ok) throw new Error('preview fetch failed')
+        const blob = await response.blob()
+        const typed = blob.type === 'application/pdf' ? blob : new Blob([blob], { type: 'application/pdf' })
+        if (previewBlobRef.current) URL.revokeObjectURL(previewBlobRef.current)
+        previewSrc = URL.createObjectURL(typed)
+        previewBlobRef.current = previewSrc
+      } catch {
+        previewSrc = `${fileUrl}#view=FitH`
+      }
+    }
     setReader({
       title: manualChip(source),
       passage,
       highlight,
-      fileUrl: manualFileUrl(source.source_url),
-      showFile: source.source_url.toLowerCase().endsWith('.pdf'),
+      fileUrl,
+      previewSrc,
+      showFile,
     })
   }
 
@@ -895,15 +946,30 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
         {reader && panel === 'case' && (
           <section className="manual-reader" aria-label={reader.title}>
             <header>
-              <h2>{reader.title}</h2>
-              <button type="button" onClick={() => setReader(null)}>
-                Close
-              </button>
+              <div className="manual-reader-heading">
+                <p className="section-label">Source</p>
+                <h2>{reader.title}</h2>
+              </div>
+              <div className="manual-reader-actions">
+                {reader.showFile ? (
+                  <a className="manual-download" href={reader.fileUrl} target="_blank" rel="noreferrer">
+                    Download
+                  </a>
+                ) : null}
+                <button type="button" className="manual-close" onClick={closeReader}>
+                  Close
+                </button>
+              </div>
             </header>
-            {reader.showFile && (
-              <iframe title={reader.title} src={reader.fileUrl} />
+            {reader.showFile ? (
+              <iframe className="manual-preview" title={reader.title} src={reader.previewSrc} />
+            ) : (
+              <p className="desk-note">This source is not a PDF preview.</p>
             )}
-            <p className="manual-passage">{markedPassage(reader.passage, reader.highlight)}</p>
+            <div className="manual-cite">
+              <p className="section-label">Cited passage</p>
+              <CitedPassage passage={reader.passage} highlight={reader.highlight} />
+            </div>
           </section>
         )}
 
