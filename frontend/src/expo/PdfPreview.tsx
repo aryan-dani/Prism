@@ -121,7 +121,8 @@ export default function PdfPreview({ fileUrl, title, highlight = '' }: Props) {
         let match: TextMatch | null = null
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
         if (cancel || scrollerRef.current !== mount) return
-        const width = Math.max(320, Math.floor((mount.clientWidth || 640) - 16))
+        // Fill the preview panel width; one scroller owns the vertical wheel.
+        const width = Math.max(280, Math.floor((mount.clientWidth || 640) - 8))
 
         for (let pageNumber = 1; pageNumber <= doc.numPages; pageNumber += 1) {
           if (cancel || scrollerRef.current !== mount) return
@@ -131,22 +132,20 @@ export default function PdfPreview({ fileUrl, title, highlight = '' }: Props) {
           }
 
           const unscaled = page.getViewport({ scale: 1 })
-          const scale = Math.min(1.55, width / unscaled.width)
+          const scale = width / unscaled.width
           const viewport = page.getViewport({ scale })
           const shell = document.createElement('div')
           shell.className = 'pdf-page'
           shell.dataset.page = String(pageNumber)
-          shell.style.width = `${viewport.width}px`
-          shell.style.height = `${viewport.height}px`
 
           const canvas = document.createElement('canvas')
           const context = canvas.getContext('2d')
           if (!context) continue
-          const outputScale = window.devicePixelRatio || 1
+          const outputScale = Math.min(2, window.devicePixelRatio || 1)
           canvas.width = Math.floor(viewport.width * outputScale)
           canvas.height = Math.floor(viewport.height * outputScale)
-          canvas.style.width = `${viewport.width}px`
-          canvas.style.height = `${viewport.height}px`
+          canvas.style.width = '100%'
+          canvas.style.height = 'auto'
           const transform = outputScale !== 1 ? [outputScale, 0, 0, outputScale, 0, 0] : undefined
           await page.render({ canvasContext: context, viewport, transform }).promise
           shell.appendChild(canvas)
@@ -154,10 +153,10 @@ export default function PdfPreview({ fileUrl, title, highlight = '' }: Props) {
           if (match && match.page === pageNumber) {
             const mark = document.createElement('div')
             mark.className = 'pdf-mark'
-            mark.style.left = `${match.left * scale}px`
-            mark.style.top = `${match.top * scale}px`
-            mark.style.width = `${match.width * scale}px`
-            mark.style.height = `${match.height * scale}px`
+            mark.style.left = `${(match.left / unscaled.width) * 100}%`
+            mark.style.top = `${(match.top / unscaled.height) * 100}%`
+            mark.style.width = `${(match.width / unscaled.width) * 100}%`
+            mark.style.height = `${(match.height / unscaled.height) * 100}%`
             shell.appendChild(mark)
             shell.classList.add('is-cited')
           }
@@ -178,7 +177,9 @@ export default function PdfPreview({ fileUrl, title, highlight = '' }: Props) {
         if (cited) {
           const target = mount.querySelector(`[data-page="${cited}"]`)
           if (target instanceof HTMLElement) {
-            target.scrollIntoView({ block: 'start', behavior: 'smooth' })
+            // Scroll only inside the preview scroller — never the outer desk.
+            const top = Math.max(0, target.offsetTop - 10)
+            mount.scrollTo({ top, behavior: 'smooth' })
           }
         }
       } catch (err) {
