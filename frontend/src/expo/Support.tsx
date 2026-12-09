@@ -6,15 +6,12 @@ import {
   deleteAllExpoCases,
   deleteExpoCase,
   getExpoCase,
-  getExpoConfig,
-  getStoredExpoReviewer,
   listExpoCases,
   raiseExpoTicket,
   fetchManualPassage,
   manualFileUrl,
   renderExpoFormat,
   type ExpoCase,
-  type ExpoConfig,
   type ExpoTurn,
 } from '../api'
 import FormatPanel from '../mayhem/FormatPanel'
@@ -118,12 +115,11 @@ function isTicketRequest(text: string): boolean {
   return /\b(raise|open|file|create)\b/.test(heard) && /\bticket\b/.test(heard)
 }
 
-export default function Support({ warmNote, focusCaseId = null, onHome, onReview }: Props) {
+export default function Support({ focusCaseId = null, onHome, onReview }: Props) {
   const [cases, setCases] = useState<ExpoCase[]>([])
   const [activeId, setActiveId] = useState<string | null>(null)
   const [turns, setTurns] = useState<ExpoTurn[]>([])
   const [draft, setDraft] = useState('')
-  const [config, setConfig] = useState<ExpoConfig | null>(null)
   const [status, setStatus] = useState('The desk is clear.')
   const [thinking, setThinking] = useState<Record<string, boolean>>({})
   const [live, setLive] = useState(false)
@@ -213,9 +209,8 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
     let cancel = false
     void (async () => {
       try {
-        const [nextConfig, list] = await Promise.all([getExpoConfig(), listExpoCases()])
+        const list = await listExpoCases()
         if (cancel) return
-        setConfig(nextConfig)
         setCases(list.conversations)
         for (const item of list.conversations) revisions.current[item.id] = item.revision ?? 0
         const first =
@@ -258,6 +253,39 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
     if (!node) return
     node.scrollTop = node.scrollHeight
   }, [turns, activePending, activeId])
+
+  useEffect(() => {
+    if (panel !== 'comms') return
+    const spaceDown = { current: false }
+    const typing = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLElement)) return false
+      const tag = target.tagName
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
+    }
+    const down = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || event.repeat || typing(event.target)) return
+      event.preventDefault()
+      if (spaceDown.current) return
+      spaceDown.current = true
+      speechRef.current?.hold()
+    }
+    const up = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || !spaceDown.current) return
+      spaceDown.current = false
+      event.preventDefault()
+      speechRef.current?.release()
+    }
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      if (spaceDown.current) {
+        spaceDown.current = false
+        speechRef.current?.release()
+      }
+    }
+  }, [panel])
 
   function markThinking(id: string, value: boolean) {
     const next = { ...thinkingRef.current, [id]: value }
@@ -666,10 +694,6 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
         <button type="button" className="btn btn-ghost desk-switch" onClick={() => onReview()}>
           Review tickets
         </button>
-        {getStoredExpoReviewer() && (
-          <p className="desk-note">Signed in as Reviewer. Ask the model from this desk.</p>
-        )}
-        {warmNote && <p className="desk-note">{warmNote}</p>}
         <div className="desk-queue-head">
           <p className="section-label">Queue</p>
           <button
@@ -708,18 +732,6 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
               </div>
             )
           })}
-        </div>
-        <div className="desk-floor">
-          <p className="section-label">Manuals</p>
-          {config ? (
-            <p className="desk-note">
-              {config.confidence_threshold === 'none'
-                ? 'A cited answer stands even when confidence is low. A ticket is offered only when the manuals do not contain the fact.'
-                : `Below ${config.confidence_threshold}, the desk does not guess. It offers a ticket.`}
-            </p>
-          ) : (
-            <p className="desk-note">The desk is still loading.</p>
-          )}
         </div>
       </aside>
 
