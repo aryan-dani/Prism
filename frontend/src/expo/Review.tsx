@@ -13,12 +13,12 @@ import {
   setExpoThreshold,
   setExpoTicketReview,
   type ExpoConfig,
-  type ExpoDelivery,
   type ExpoReviewer,
   type ExpoTicket,
   type ExpoTicketBrief,
   type ExpoTranscriptTurn,
 } from '../api'
+import AnswerView from './AnswerView'
 import { reviewStatusLabel, stated, ticketRowCopy } from './queueCopy'
 
 type Props = {
@@ -38,11 +38,6 @@ function formatWhen(iso?: string): string {
     minute: '2-digit',
   }).format(date)
   return `${clock} IST`
-}
-
-function deliveryDetail(delivery?: ExpoDelivery | null): string {
-  if (!delivery) return 'Delivery state was not recorded. Do not treat this as sent.'
-  return delivery.detail || 'Delivery state was not recorded. Do not treat this as sent.'
 }
 
 function orderedRanks(config: ExpoConfig): string[] {
@@ -72,6 +67,7 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
   const [config, setConfig] = useState<ExpoConfig | null>(null)
   const [savingFloor, setSavingFloor] = useState(false)
   const [rankOpen, setRankOpen] = useState(false)
+  const [rankBox, setRankBox] = useState<{ left: number; bottom: number; width: number } | null>(null)
   const [clearing, setClearing] = useState(false)
   const [status, setStatus] = useState('Checking the reviewer sign-in…')
   const rankRef = useRef<HTMLDivElement>(null)
@@ -150,8 +146,8 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
         if (cancel) return
         setOpen(ticket)
         setThread(ticket.transcript || [])
-        setThreadNote('Conversation stored with the ticket.')
-        setStatus(ticket.delivery?.detail || 'Delivery state was not recorded.')
+        setThreadNote('')
+        setStatus('In the local outbox.')
         if (!ticket.conversation_id) return
         void getExpoCase(ticket.conversation_id)
           .then((conv) => {
@@ -159,10 +155,10 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
             const turns = (conv.turns || []).filter((turn) => turn.role === 'user' || turn.role === 'support')
             if (turns.length === 0) return
             setThread(turns.map((turn) => ({ role: turn.role, text: turn.text, at: turn.at })))
-            setThreadNote('Full conversation with the model.')
+            setThreadNote('')
           })
           .catch(() => {
-            if (!cancel) setThreadNote('The live case is gone. This is the conversation stored with the ticket.')
+            if (!cancel) setThreadNote('Saved with the ticket.')
           })
       })
       .catch((err: unknown) => {
@@ -204,6 +200,21 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
     setThread([])
     window.location.hash = '#/review'
     setStatus('Sign in to review tickets.')
+  }
+
+  function toggleRank() {
+    if (rankOpen) {
+      setRankOpen(false)
+      return
+    }
+    const rect = rankRef.current?.getBoundingClientRect()
+    if (!rect) return
+    setRankBox({
+      left: rect.left,
+      bottom: window.innerHeight - rect.top + 8,
+      width: Math.max(rect.width, 9.5 * 16),
+    })
+    setRankOpen(true)
   }
 
   async function saveFloor(next: string) {
@@ -417,13 +428,18 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
                   aria-haspopup="listbox"
                   aria-expanded={rankOpen}
                   disabled={savingFloor}
-                  onClick={() => setRankOpen((open) => !open)}
+                  onClick={toggleRank}
                 >
                   <span>{config.confidence_threshold}</span>
                   <span className="desk-rank-caret" aria-hidden="true" />
                 </button>
-                {rankOpen && (
-                  <ul className="desk-rank-menu" role="listbox" aria-label="Rank">
+                {rankOpen && rankBox && (
+                  <ul
+                    className="desk-rank-menu"
+                    role="listbox"
+                    aria-label="Rank"
+                    style={{ left: rankBox.left, bottom: rankBox.bottom, width: rankBox.width }}
+                  >
                     {orderedRanks(config).map((rank) => (
                       <li key={rank} role="option" aria-selected={rank === config.confidence_threshold}>
                         <button
@@ -443,9 +459,7 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
             )}
           </div>
           <p className="desk-note desk-floor-hint">
-            {config?.confidence_threshold === 'none'
-              ? 'Cited answers stand at any confidence. Local outbox only — no email.'
-              : `Below ${config?.confidence_threshold ?? 'the floor'}, no guess. Local outbox only — no email.`}
+            {config?.confidence_threshold === 'none' ? 'Any confidence. No email.' : `Below ${config?.confidence_threshold ?? 'the floor'}, no guess. No email.`}
           </p>
         </div>
       </aside>
@@ -470,26 +484,42 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
             </div>
           )}
           {open && summary && (
-            <article className="desk-entry specialist desk-rise">
+            <article className="desk-entry specialist desk-card desk-rise">
+              <div className="desk-bubble">
               <header>
                 <span className="who">For Kohler</span>
                 <time dateTime={open.created_at}>{formatWhen(open.created_at)}</time>
               </header>
-              <p className="desk-note">This summary is what the team would receive. No email is sent.</p>
               <dl className="desk-summary">
                 <dt>Product</dt>
                 <dd data-summary-product={summary.product}>{stated(summary.product) || openCopy?.product || '—'}</dd>
-                <dt>What failed</dt>
-                <dd>{stated(summary.failed) || openCopy?.problem || '—'}</dd>
-                <dt>Already tried</dt>
-                <dd>{stated(summary.tried) || '—'}</dd>
-                <dt>Customer wants</dt>
-                <dd>{stated(summary.wants) || firstUserQuestion(open) || '—'}</dd>
+                {(stated(summary.failed) || openCopy?.problem) && (
+                  <>
+                    <dt>What failed</dt>
+                    <dd>{stated(summary.failed) || openCopy?.problem}</dd>
+                  </>
+                )}
+                {stated(summary.tried) && (
+                  <>
+                    <dt>Already tried</dt>
+                    <dd>{stated(summary.tried)}</dd>
+                  </>
+                )}
+                {(() => {
+                  const wants = stated(summary.wants) || firstUserQuestion(open)
+                  const failed = stated(summary.failed) || openCopy?.problem || ''
+                  if (!wants || wants === failed) return null
+                  return (
+                    <>
+                      <dt>Customer wants</dt>
+                      <dd>{wants}</dd>
+                    </>
+                  )
+                })()}
               </dl>
-              <p className="desk-delivery" data-delivery-state={delivery?.state || 'missing'} role="status">
-                {deliveryDetail(delivery)}
+              <p className="desk-note" data-delivery-state={delivery?.state || 'missing'}>
+                Local outbox. No email was sent.
               </p>
-              {delivery?.emailed === false && <p className="desk-note">No email was sent.</p>}
               <div className="desk-review-actions">
                 <button
                   type="button"
@@ -514,24 +544,30 @@ export default function Review({ ticketId, onHome, onDesk, onOpenCase }: Props) 
                   Delete
                 </button>
               </div>
+              </div>
             </article>
           )}
           {open && (
-            <article className="desk-entry desk-rise">
-              <header>
-                <span className="who">Conversation</span>
-              </header>
-              <p className="desk-note">{threadNote}</p>
+            <div className="desk-thread">
+              {threadNote ? <p className="desk-note">{threadNote}</p> : null}
               {thread.length === 0 && <p className="desk-note">No conversation was stored.</p>}
-              {thread.map((turn, index) => (
-                <div key={`${turn.at || index}-${index}`} className="desk-transcript-line">
-                  <span className={turn.role === 'user' ? 'who customer' : 'who'}>
-                    {turn.role === 'user' ? 'Customer' : 'Model'}
-                  </span>
-                  <p>{turn.text}</p>
-                </div>
-              ))}
-            </article>
+              {thread.map((turn, index) => {
+                const customer = turn.role === 'user'
+                return (
+                  <article
+                    key={`${turn.at || index}-${index}`}
+                    className={`desk-entry ${customer ? 'customer' : 'specialist'} desk-card`}
+                  >
+                    <div className="desk-bubble">
+                      <header>
+                        <span className="who">{customer ? 'Customer' : 'Desk'}</span>
+                      </header>
+                      {customer ? <p>{turn.text}</p> : <AnswerView text={turn.text} />}
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
           )}
         </div>
         <p className="desk-review-status" role="status">

@@ -18,9 +18,11 @@ import {
   type ExpoTurn,
 } from '../api'
 import FormatPanel from '../mayhem/FormatPanel'
+import AnswerView from './AnswerView'
 import { readableFailure } from './failureText'
 import { createLiveSpeech, type LiveSpeech } from './liveSpeech'
-import { manualDisplayName } from './manualLabels'
+import { spokenLead } from './liveVoice'
+import { manualDisplayName, readableManualText } from './manualLabels'
 import PdfPreview from './PdfPreview'
 import { caseRowCopy, caseStatusLabel } from './queueCopy'
 import { EXPO_SUGGESTIONS } from './suggestions'
@@ -49,23 +51,6 @@ function formatWhen(iso: string): string {
     minute: '2-digit',
   }).format(date)
   return `${clock} IST`
-}
-
-function threadProse(text: string): string {
-  const kept: string[] = []
-  for (const block of text.split(/\n\n+/)) {
-    const lines = block
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-    if (!lines.length) continue
-    const keyed = lines.every((line) => /^[^:\n]{1,48}:\s+\S/.test(line))
-    const numbered = lines.every((line) => /^\d+\.\s+\S/.test(line))
-    const manual = lines.every((line) => /^Manual:/.test(line))
-    if (keyed || numbered || manual) continue
-    kept.push(lines.join('\n'))
-  }
-  return kept.join('\n\n').trim() || text.trim()
 }
 
 function isSafetyBoilerplate(text: string): boolean {
@@ -338,7 +323,7 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
     let announced = ''
     const announce = (full: string, finished: boolean) => {
       if (!options?.speak || activeIdRef.current !== sentId || !speech?.isArmed(armed)) return
-      const clean = full.replace(/\s+/g, ' ').trim()
+      const clean = spokenLead(readableManualText(full))
       if (!clean) return
       if (announced === clean && !finished) return
       if (announced.startsWith(clean) && announced !== clean) return
@@ -762,11 +747,16 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
               key={turn.id}
               className={`desk-entry ${turn.role === 'user' ? 'customer' : 'specialist'}${turn.error ? ' is-error' : ''}`}
             >
+              <div className="desk-bubble">
               <header>
                 <span className="who">{turn.role === 'user' ? 'Customer' : 'Expo desk'}</span>
                 <time dateTime={turn.at}>{formatWhen(turn.at)}</time>
               </header>
-              <p role={turn.error ? 'alert' : undefined}>{threadProse(turn.text)}</p>
+              {turn.role === 'user' || turn.error ? (
+                <p role={turn.error ? 'alert' : undefined}>{turn.text}</p>
+              ) : (
+                <AnswerView text={turn.text} canonical={turn.canonical} />
+              )}
               {turn.role === 'support' && !turn.error && (
                 <div className="desk-actions">
                   {turn.canonical && (
@@ -843,6 +833,7 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
                 </div>
               )}
               {turn.ticket_id && !turn.ticket_summary && <p className="desk-ticket-id">Ticket {turn.ticket_id}</p>}
+              </div>
             </article>
           ))}
           {awaitingToken && (
@@ -896,7 +887,29 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
                 .map((turn) => (
                   <article key={turn.id} className={`voice-line ${turn.role === 'user' ? 'is-you' : 'is-desk'}`}>
                     <span className="who">{turn.role === 'user' ? 'You' : 'Desk'}</span>
-                    <p>{threadProse(turn.text)}</p>
+                    {turn.role === 'user' ? (
+                      <p>{turn.text}</p>
+                    ) : (
+                      <AnswerView text={turn.text} canonical={turn.canonical} />
+                    )}
+                    {turn.role === 'support' && turn.sources && turn.sources.length > 0 && (
+                      <div className="desk-action-meta">
+                        {turn.sources.map((source) => {
+                          const label = manualChip(source)
+                          if (!label || label.includes('expo://')) return null
+                          return (
+                            <button
+                              type="button"
+                              className="chip source"
+                              key={source.source_url || label}
+                              onClick={() => void openManual(source, turn.text)}
+                            >
+                              {label}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
                   </article>
                 ))}
               {heard.trim() && (
@@ -921,7 +934,7 @@ export default function Support({ warmNote, focusCaseId = null, onHome, onReview
           </div>
         </section>
 
-        {reader && panel === 'case' && (
+        {reader && (
           <section className="manual-reader" aria-label={reader.title}>
             <header>
               <div className="manual-reader-heading">

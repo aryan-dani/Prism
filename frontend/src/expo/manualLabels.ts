@@ -54,6 +54,17 @@ function humanizeFilename(name: string): string {
   return cleaned.replace(/\b[a-z]/g, (part) => part[0].toUpperCase() + part.slice(1))
 }
 
+/** Swap raw manual filenames in a sentence for the customer-facing title. */
+export function readableManualText(text: string): string {
+  let next = text || ''
+  const names = Object.keys(MANUAL_LABELS).sort((left, right) => right.length - left.length)
+  for (const name of names) {
+    if (!next.includes(name)) continue
+    next = next.split(name).join(MANUAL_LABELS[name])
+  }
+  return next
+}
+
 /** Readable product/doc title for chips and the source reader. */
 export function manualDisplayName(source: { title?: string; source_url?: string }): string {
   const title = (source.title || '').trim()

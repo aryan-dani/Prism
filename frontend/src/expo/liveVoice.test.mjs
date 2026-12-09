@@ -189,6 +189,18 @@ test('a local voice is used so playback does not wait on a remote engine', () =>
     { lang: 'en-IN', localService: true, name: 'Microsoft Neerja' },
   ])
   assert.equal(localIndia?.name, 'Microsoft Neerja')
+  const natural = voice.chooseEnglishVoice([
+    { lang: 'en-IN', localService: true, name: 'Microsoft Heera' },
+    { lang: 'en-US', localService: true, name: 'Microsoft Aria Online (Natural)' },
+  ])
+  assert.equal(natural?.name, 'Microsoft Aria Online (Natural)')
+})
+
+test('spoken reply skips the repeated step list', () => {
+  const heard = voice.spokenLead(
+    'Install a CR2032 battery.\n\nRemove the cover.\nInstall the battery.',
+  )
+  assert.equal(heard, 'Install a CR2032 battery.')
 })
 
 test('sentence 0 is speakable before the rest of the reply arrives', () => {

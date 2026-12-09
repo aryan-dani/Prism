@@ -239,16 +239,36 @@ export type VoiceChoice = {
   name?: string
 }
 
+const WARM_VOICE = /natural|neural|aria|jenny|guy|sonia|libby|neerja|natasha|davis/
+const FLAT_VOICE = /david|zira|mark|hazel|george|heera|ravi/
+
+/** Higher is less like a classic desktop robot voice. Local still beats a remote wait. */
+export function voiceWarmth(voice: VoiceChoice): number {
+  const name = (voice.name || '').toLowerCase()
+  const lang = (voice.lang || '').toLowerCase()
+  let score = voice.localService ? 40 : 0
+  if (/natural|neural/.test(name)) score += 60
+  if (WARM_VOICE.test(name)) score += 16
+  if (FLAT_VOICE.test(name) && !/natural|neural/.test(name)) score -= 30
+  if (lang === 'en-in') score += 10
+  else if (lang.startsWith('en-gb') || lang.startsWith('en-us')) score += 4
+  else if (lang.startsWith('en')) score += 1
+  return score
+}
+
 /** A local voice starts immediately. A remote voice waits on the network and sounds late. */
 export function chooseEnglishVoice<T extends VoiceChoice>(voices: readonly T[]): T | null {
   const english = voices.filter((voice) => voice.lang.toLowerCase().startsWith('en'))
+  if (!english.length) return null
   const local = english.filter((voice) => voice.localService)
   const pool = local.length > 0 ? local : english
-  return (
-    pool.find((voice) => voice.lang.toLowerCase() === 'en-in') ??
-    pool.find((voice) => voice.lang.toLowerCase().startsWith('en')) ??
-    null
-  )
+  return [...pool].sort((left, right) => voiceWarmth(right) - voiceWarmth(left) || (left.name || '').localeCompare(right.name || ''))[0]
+}
+
+/** Speak the lead once. The line-broken steps after a blank line are the same instructions again. */
+export function spokenLead(text: string): string {
+  const lead = (text || '').split(/\n\n+/)[0] || ''
+  return lead.replace(/\s+/g, ' ').trim() || (text || '').replace(/\s+/g, ' ').trim()
 }
 
 export function pickEnglishVoice(): SpeechSynthesisVoice | null {
