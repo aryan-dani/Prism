@@ -794,33 +794,50 @@ a:focus-visible {
   margin-bottom: 0;
 }
 
-.answer-body ol.answer-steps {
+.answer-body ol.answer-steps,
+.answer-body ul.answer-notes {
   list-style: none;
   margin: 0;
-  padding: 0.15rem 0.1rem 0.25rem;
+  padding: 0;
+  width: 100%;
+  box-sizing: border-box;
   display: grid;
-  gap: 0.7rem;
+  gap: 0.55rem;
+}
+
+.answer-body ol.answer-steps {
   counter-reset: step;
+}
+
+.answer-steps li,
+.answer-notes li {
+  list-style: none;
+  margin: 0;
+  padding: 0.8rem 0.95rem;
+  border-radius: var(--radius);
+  background: #f7f4ee;
+  border: 1px solid rgba(15, 92, 76, 0.16);
+  color: var(--ink);
+  line-height: 1.5;
+  box-sizing: border-box;
 }
 
 .answer-steps li {
   counter-increment: step;
   display: grid;
   grid-template-columns: 1.65rem minmax(0, 1fr);
-  gap: 0.65rem;
+  gap: 0.7rem;
   align-items: start;
-  margin: 0;
-  line-height: 1.5;
-  overflow: visible;
 }
 
 .answer-steps li::before {
   content: counter(step);
   width: 1.55rem;
   height: 1.55rem;
+  margin-top: 0.05rem;
   border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: #e7f3ee;
+  color: #0f5c4c;
   font-size: 0.72rem;
   font-weight: 800;
   display: grid;
@@ -828,23 +845,22 @@ a:focus-visible {
   flex-shrink: 0;
 }
 
-.answer-notes {
-  margin: 0;
-  padding: 0.7rem 0.85rem 0.7rem 1.4rem;
-  border-radius: var(--radius-sm);
-  background: #f4efe4;
-  border: 1px solid #e2d8c4;
-  display: grid;
-  gap: 0.45rem;
+.answer-notes li {
+  display: block;
+  padding-left: 0.95rem;
+}
+
+.answer-notes li::marker {
+  content: none;
 }
 
 .answer-body ul {
-  margin: 0 0 0.8rem;
-  padding-left: 1.2rem;
+  margin: 0;
+  padding: 0;
 }
 
 .answer-body li {
-  margin: 0 0 0.28rem;
+  margin: 0;
 }
 
 .answer-body li:last-child {
