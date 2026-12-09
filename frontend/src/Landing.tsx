@@ -58,8 +58,8 @@ export default function Landing({ user, onChoose, onLogout }: Props) {
         <div className="brand-mark landing-hero-brand">Prism</div>
         <h1>Choose a product.</h1>
         <p className="landing-lead">
-          Mayhem is the universal agent. You sign in after choosing it, so the model only sees that
-          person&apos;s allowed data. Expo is the support desk and does not ask you to sign in.
+          Mayhem’s agent is Kuro. You sign in after choosing it, so Kuro only sees that
+          person&apos;s allowed data. Expo’s voice is Kuro too, and the desk does not ask you to sign in.
         </p>
         <div className="product-choice-row" role="list">
           {PRODUCTS.map((product) => (
@@ -109,7 +109,7 @@ export default function Landing({ user, onChoose, onLogout }: Props) {
         <div className="brief-grid">
           <article className="brief-card">
             <p className="section-label">Mayhem</p>
-            <h3>Universal agent</h3>
+            <h3>Kuro</h3>
             <p>
               Local RAG over HR, Finance, Customer Support, Privacy, and Legal. Sign-in gates what each
               person can retrieve. Chat, file upload, and the five answer formats live here.
@@ -566,7 +566,7 @@ export default function Landing({ user, onChoose, onLogout }: Props) {
             <article className="brief-card">
               <h3>Voice</h3>
               <p>
-                Hold Talk, release to send. Say raise a ticket and the desk opens one, then confirms by voice.
+                Kuro is the voice. Hold Talk, release to send. Say raise a ticket and the desk opens one, then Kuro confirms.
                 Kokoro, voice af_heart, speaks the finished lead on the GPU box CPU. The 14B stays loaded.
               </p>
             </article>

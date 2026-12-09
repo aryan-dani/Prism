@@ -276,20 +276,29 @@ export default function PdfPreview({ fileUrl, title, highlight = '' }: Props) {
         setStatus(cited ? `Showing page ${cited} of ${doc.numPages}` : `Showing ${doc.numPages} pages`)
 
         if (cited) {
-          requestAnimationFrame(() => {
+          const place = () => {
             if (cancel || scrollerRef.current !== mount) return
-            const mark = mount.querySelector('.pdf-mark')
-            if (mark instanceof HTMLElement) {
-              const page = mark.closest('.pdf-page')
-              const pageTop = page instanceof HTMLElement ? page.offsetTop : 0
-              const top = Math.max(0, pageTop + mark.offsetTop - 72)
-              mount.scrollTo({ top, behavior: 'smooth' })
+            const marks = [...mount.querySelectorAll('.pdf-mark')].filter(
+              (node): node is HTMLElement => node instanceof HTMLElement,
+            )
+            if (!marks.length) {
+              const page = mount.querySelector(`[data-page="${cited}"]`)
+              if (page instanceof HTMLElement) {
+                mount.scrollTop = Math.max(0, page.offsetTop)
+              }
               return
             }
-            const page = mount.querySelector(`[data-page="${cited}"]`)
-            if (page instanceof HTMLElement) {
-              mount.scrollTo({ top: Math.max(0, page.offsetTop - 10), behavior: 'smooth' })
-            }
+            const mark = marks.reduce((highest, node) =>
+              node.getBoundingClientRect().top < highest.getBoundingClientRect().top ? node : highest,
+            )
+            const frame = mount.getBoundingClientRect()
+            const line = mark.getBoundingClientRect()
+            const next = mount.scrollTop + (line.top - frame.top) - 20
+            mount.scrollTop = Math.max(0, next)
+          }
+          requestAnimationFrame(() => {
+            place()
+            requestAnimationFrame(place)
           })
         }
       } catch (err) {

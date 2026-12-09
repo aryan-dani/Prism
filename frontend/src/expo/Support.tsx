@@ -668,14 +668,14 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
         : 'idle'
   const voiceLine =
     voiceState === 'speaking'
-      ? 'Speaking.'
+      ? 'Kuro is answering.'
       : voiceState === 'listening'
-        ? 'Listening.'
+        ? 'Kuro is listening. Release to send.'
         : voiceState === 'interrupted'
-          ? 'Interrupted.'
+          ? 'Kuro is ready again.'
           : awaitingToken
-            ? 'Reading the manuals.'
-            : 'Hold Talk, then release to send.'
+            ? 'Kuro is reading the manuals.'
+            : 'Kuro is ready. Hold to talk.'
   const phase = listening
     ? 'Listening… release to send'
     : speaking
@@ -909,6 +909,7 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
               <span className="voice-orb-ring voice-orb-ring-outer" />
               <span className="voice-orb-core" />
             </div>
+            <p className="kuro-name">Kuro</p>
             <p className="voice-status" role="status">
               {voiceLine}
             </p>
@@ -944,7 +945,7 @@ export default function Support({ focusCaseId = null, onHome, onReview }: Props)
                 .filter((turn) => turn.text.trim())
                 .map((turn) => (
                   <article key={turn.id} className={`voice-line ${turn.role === 'user' ? 'is-you' : 'is-desk'}`}>
-                    <span className="who">{turn.role === 'user' ? 'You' : 'Desk'}</span>
+                    <span className="who">{turn.role === 'user' ? 'You' : 'Kuro'}</span>
                     {turn.role === 'user' || turn.error ? (
                       <p>{turn.text}</p>
                     ) : (

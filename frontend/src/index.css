@@ -3374,6 +3374,16 @@ a:focus-visible {
   border-color: rgba(15, 92, 76, 0.12);
 }
 
+.kuro-name {
+  margin: 0;
+  font-family: var(--display);
+  font-size: 1.85rem;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: #0f5c4c;
+  line-height: 1;
+}
+
 .voice-orb-core {
   width: 42%;
   height: 42%;

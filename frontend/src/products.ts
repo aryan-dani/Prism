@@ -9,7 +9,7 @@ export const PRODUCTS: Array<{
   {
     id: 'mayhem',
     name: 'Mayhem',
-    line: 'Universal agent',
+    line: 'Kuro',
     detail: 'One question across HR, Finance, Support, Privacy, and Legal, or a file in this chat.',
   },
   {
@@ -36,5 +36,5 @@ export function clearProduct() {
 }
 
 export function productLine(product: PrismProduct): string {
-  return product === 'expo' ? 'Expo · customer support' : 'Mayhem · universal agent'
+  return product === 'expo' ? 'Expo · Kuro' : 'Mayhem · Kuro'
 }
