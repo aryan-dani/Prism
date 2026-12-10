@@ -76,6 +76,12 @@ def hear_fixture_words(text: str) -> str:
     heard = text or ""
     for pattern, word in replacements:
         heard = re.sub(pattern, word, heard, flags=re.IGNORECASE)
+    heard = re.sub(
+        r"\bzx[\s-]*(\d{3,5})\b",
+        lambda match: f"ZX-{match.group(1)}",
+        heard,
+        flags=re.IGNORECASE,
+    )
     return heard
 
 
@@ -119,6 +125,17 @@ def apply_threshold(raw: dict, config: dict) -> dict:
     threshold = str(config["confidence_threshold"])
     confidence = str(raw.get("confidence") or "none")
     reply = str(raw.get("reply") or "").strip()
+    if raw.get("clarification"):
+        return {
+            "reply": reply,
+            "sources": [],
+            "confidence": confidence or "medium",
+            "no_answer": False,
+            "offer_ticket": False,
+            "used_manuals": False,
+            "clarification": True,
+            "canonical": raw.get("canonical"),
+        }
     if _below_floor(confidence, config):
         return {
             "reply": (

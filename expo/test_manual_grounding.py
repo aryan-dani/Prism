@@ -320,6 +320,15 @@ class ManualGroundingTest(unittest.TestCase):
         ordered = rank_manual_indexes(docs, metas, [1.5, 9.0], "The Numi seat is not heating.")
         self.assertEqual(ordered, [0])
 
+    def test_a_garbled_spray_wand_asks_what_was_meant(self) -> None:
+        from expo.manuals import intended_question
+
+        self.assertEqual(
+            intended_question("how should i cleave this prey wand on the blade seat"),
+            "how should I clean the spray wand on my Blade seat?",
+        )
+        self.assertIsNone(intended_question("How should I clean the spray wand on my Blade seat?"))
+
     def test_direct_answer_tap_reads_json_string(self) -> None:
         tap = DirectAnswerTap()
         pieces = []

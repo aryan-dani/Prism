@@ -411,6 +411,84 @@ _PRODUCT_WORDS = {
 }
 
 
+_NEAR_SYNONYM = {
+    "cleave": "clean",
+    "cleen": "clean",
+    "prey": "spray",
+    "prei": "spray",
+    "spay": "spray",
+    "wond": "wand",
+    "wound": "wand",
+    "wounds": "wand",
+    "blaid": "blade",
+    "blayde": "blade",
+    "noomi": "numi",
+    "noomie": "numi",
+    "numie": "numi",
+    "nuumi": "numi",
+    "newme": "numi",
+}
+
+_NEAR_STOP = {
+    "a",
+    "an",
+    "do",
+    "how",
+    "i",
+    "my",
+    "on",
+    "should",
+    "the",
+    "this",
+    "to",
+}
+
+# Questions the manuals can answer. A near miss asks which of these was meant.
+_KNOWN_QUESTIONS = (
+    "how should I clean the spray wand on my Blade seat?",
+    "How do I clean the Blade spray wand?",
+    "How do I clean the Blade filter screen?",
+    "How do I remove the Blade seat for cleaning?",
+    "What does Power Save do on the Numi toilet?",
+    "How do I clear a blockage in the Numi toilet?",
+    "What coin battery does the smart bathroom fan remote use?",
+)
+
+
+def _near_tokens(text: str, *, substitute: bool) -> list[str]:
+    words = re.findall(r"[a-z0-9]+", (text or "").lower())
+    if substitute:
+        words = [_NEAR_SYNONYM.get(word, word) for word in words]
+    return [word for word in words if word not in _NEAR_STOP and len(word) >= 3]
+
+
+def intended_question(question: str) -> str | None:
+    """A garbled fixture question, or None when the words are already the real ones."""
+    raw = _near_tokens(question, substitute=False)
+    heard = _near_tokens(question, substitute=True)
+    if len(heard) < 4 or raw == heard:
+        return None
+    folded = " ".join(re.findall(r"[a-z0-9]+", (question or "").lower()))
+    best: str | None = None
+    best_score = 0.0
+    best_overlap = 0
+    for canon in _KNOWN_QUESTIONS:
+        if folded == " ".join(re.findall(r"[a-z0-9]+", canon.lower())):
+            return None
+        target = set(_near_tokens(canon, substitute=True))
+        if len(target) < 3:
+            continue
+        overlap = len(set(heard) & target)
+        score = overlap / len(target)
+        if score > best_score:
+            best_score = score
+            best_overlap = overlap
+            best = canon
+    if best is None or best_score < 0.8 or best_overlap < 4:
+        return None
+    return best
+
+
 def asked_terms(question: str) -> list[str]:
     """Content words long enough to be a fact the manual would have to contain."""
     return [

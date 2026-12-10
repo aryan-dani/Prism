@@ -81,6 +81,9 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   let finishHook: SpeechSynthesisUtterance | null = null
   let marked = false
   let holding = false
+  let flushing = false
+  let flushTimer: number | null = null
+  let flushStamp = 0
   let holdMic: MediaStream | null = null
   let localAudio: HTMLAudioElement | null = null
   let localObjectUrl: string | null = null
@@ -462,20 +465,25 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
 
   function hold() {
     holding = true
+    flushing = false
     live = true
-    handlers.onLive(true)
     if (speaking) bump()
+    listen({ quiet: true })
+    handlers.onLive(true)
     handlers.onStatus('Listening… release to send')
     openHoldMic()
-    listen({ quiet: true })
   }
 
-  function release() {
-    if (!holding) return
-    holding = false
-    closeHoldMic()
+  function commitFlush() {
+    if (!flushing) return
+    flushing = false
+    if (flushTimer !== null) {
+      window.clearTimeout(flushTimer)
+      flushTimer = null
+    }
     const text = transcript.trim()
-    const started = voicedAt || performance.now()
+    const started = flushStamp
+    closeHoldMic()
     live = false
     handlers.onLive(false)
     epoch += 1
@@ -492,6 +500,24 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     handlers.onHeard('')
     if (text) handlers.onEndpoint(text, started)
     else handlers.onStatus('Hold to talk')
+  }
+
+  function release() {
+    if (!holding) return
+    holding = false
+    const rec = recognition
+    flushStamp = voicedAt || performance.now()
+    flushing = true
+    if (!rec) {
+      commitFlush()
+      return
+    }
+    flushTimer = window.setTimeout(() => commitFlush(), 800)
+    try {
+      rec.stop()
+    } catch {
+      commitFlush()
+    }
   }
 
   function biasFixtureWords(rec: SpeechRecognitionLike) {
@@ -612,6 +638,11 @@ function watchBarge(spokenArmed: number) {
       const text = [kept, session].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim()
       transcript = text
       handlers.onHeard(text)
+      if (flushing) {
+        const last = event.results[event.results.length - 1]
+        if (last?.isFinal) commitFlush()
+        return
+      }
       if (holding) {
         voicedAt = performance.now()
         return
@@ -635,6 +666,10 @@ function watchBarge(spokenArmed: number) {
     }
     rec.onend = () => {
       if (epoch !== turn) return
+      if (flushing) {
+        commitFlush()
+        return
+      }
       handlers.onListening(false)
       if (holding && !speaking) {
         window.setTimeout(() => {
@@ -657,8 +692,20 @@ function watchBarge(spokenArmed: number) {
       handlers.onListening(true)
       if (!options?.quiet) handlers.onStatus('Listening… pause to send')
     } catch {
-      handlers.onListening(false)
-      handlers.onStatus('Could not start the microphone')
+      window.setTimeout(() => {
+        if (!holding || recognition !== rec) {
+          handlers.onListening(false)
+          handlers.onStatus('Could not start the microphone')
+          return
+        }
+        try {
+          rec.start()
+          handlers.onListening(true)
+        } catch {
+          handlers.onListening(false)
+          handlers.onStatus('Could not start the microphone')
+        }
+      }, 0)
     }
   }
 

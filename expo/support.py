@@ -356,12 +356,26 @@ def corpus_file(source_url: str) -> Path:
 def answer_question(question: str, *, model: str, on_token=None, on_replace=None, history=None) -> dict:
     from prism.core.answer import no_context_answer
 
-    from expo.manuals import pick_manual_chunks
     from expo.seams import generate, retrieve
 
     question = (question or "").strip()
     if not question:
         raise ValueError("question is empty")
+
+    from expo.manuals import intended_question, pick_manual_chunks
+
+    meant = intended_question(question)
+    if meant:
+        return {
+            "reply": f"Did you mean: {meant}",
+            "confidence": "medium",
+            "sources": [],
+            "used_manuals": False,
+            "no_answer": False,
+            "clarification": True,
+            "model": model,
+            "canonical": None,
+        }
 
     earlier = [
         str(turn.get("text") or "")
