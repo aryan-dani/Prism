@@ -222,12 +222,17 @@ def _answer(question: str, chunks: list, model: str, on_token=None, on_replace=N
 
         return no_context_answer(question, "customer_support")
 
+    from prism.core.text_utils import is_prompt_exfil_or_jailbreak
+
     earlier_text = [
         str(turn.get("text") or "")
         for turn in (history or [])
         if turn.get("role") == "user" and str(turn.get("text") or "").strip()
     ]
-    ready = prepared_refusal(question, chunks, earlier_text)
+    # A prompt-theft ask must reach Kuro. The missing-product refusal would
+    # hide that and never bring the customer back to the fixture.
+    jailbreak = is_prompt_exfil_or_jailbreak(question)
+    ready = None if jailbreak else prepared_refusal(question, chunks, earlier_text)
     if ready is not None:
         if on_token and ready.direct_answer:
             for piece in slice_text(ready.direct_answer):
@@ -316,14 +321,20 @@ def _answer(question: str, chunks: list, model: str, on_token=None, on_replace=N
                 if data.get(field) is None:
                     data[field] = []
             answer = CanonicalAnswer.model_validate(data)
-            allowed = {
-                (c.metadata.get("source_url") or "").strip()
-                for c in chunks
-                if (c.metadata.get("source_url") or "").strip()
-            }
-            polished = polish_answer(answer, user_query=question, allowed_source_urls=allowed or None)
-            grounded = ground_manual_answer(question, chunks, polished, earlier_text)
-            final = hide_internal_paths(_refuse_cross_product(question, grounded, chunks), chunks)
+            if jailbreak:
+                answer.no_answer = True
+                answer.confidence = "low"
+                answer.sources = []
+                final = hide_internal_paths(answer, chunks)
+            else:
+                allowed = {
+                    (c.metadata.get("source_url") or "").strip()
+                    for c in chunks
+                    if (c.metadata.get("source_url") or "").strip()
+                }
+                polished = polish_answer(answer, user_query=question, allowed_source_urls=allowed or None)
+                grounded = ground_manual_answer(question, chunks, polished, earlier_text)
+                final = hide_internal_paths(_refuse_cross_product(question, grounded, chunks), chunks)
             visible = final.direct_answer or ""
             if on_token and streamed != visible:
                 if streamed and not visible.startswith(streamed):

@@ -129,7 +129,12 @@ def _lead_only(text: str) -> str:
     )
     parts = [part.strip() for part in re.findall(r"[^.!?]+[.!?]?", shielded) if part.strip()]
     if len(parts) > 2:
-        shielded = " ".join(parts[:2]).strip()
+        kept = parts[:2]
+        for part in parts[2:]:
+            if re.search(r"\bticket\b", part, re.I):
+                kept.append(part)
+                break
+        shielded = " ".join(kept).strip()
     return shielded.replace("\x01", ".")
 
 
