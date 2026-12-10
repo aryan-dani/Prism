@@ -94,9 +94,9 @@ def _manual_family(filename: str) -> str | None:
 def _named_family(question: str) -> str | None:
     if _asks(question, r"\bsensate\b"):
         return "sensate"
-    if _asks(question, r"\bblade\b|bidet|cleansing"):
+    if _asks(question, r"\bblade\b|\bblaid\b|\bblayde\b|bidet|cleansing"):
         return "bidet"
-    if _asks(question, r"\btoilet\b|\bnumi\b"):
+    if _asks(question, r"\btoilet\b|\bnumi\b|\bnoomi(?:e)?\b|\bnumie\b|\bnuumi\b"):
         return "toilet"
     if _asks(question, r"bath(?:room)? fan|\bsmart fan\b"):
         return "fan"
@@ -113,7 +113,7 @@ def _refuse_cross_product(question: str, answer, chunks: list | None = None):
         ]
     )
     fan = _asks(question, r"bath(?:room)? fan")
-    toilet = _asks(question, r"\btoilet\b|\bnumi\b")
+    toilet = _asks(question, r"\btoilet\b|\bnumi\b|\bnoomi(?:e)?\b|\bnumie\b|\bnuumi\b")
     battery = _asks(question, r"remote|coin battery|button cell|\bbattery\b")
     family = _named_family(question)
     grouped: dict[str, list] = {}

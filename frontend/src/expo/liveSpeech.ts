@@ -81,7 +81,38 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   let finishHook: SpeechSynthesisUtterance | null = null
   let marked = false
   let holding = false
+  let holdMic: MediaStream | null = null
   let localAudio: HTMLAudioElement | null = null
+  let localObjectUrl: string | null = null
+  let localAbort: AbortController | null = null
+
+  function openHoldMic() {
+    if (!navigator.mediaDevices?.getUserMedia || holdMic) return
+    void navigator.mediaDevices
+      .getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      })
+      .then((stream) => {
+        if (!holding) {
+          stream.getTracks().forEach((track) => track.stop())
+          return
+        }
+        holdMic = stream
+      })
+      .catch(() => {
+        /* Recognition still runs if the boost stream is declined. */
+      })
+  }
+
+  function closeHoldMic() {
+    holdMic?.getTracks().forEach((track) => track.stop())
+    holdMic = null
+  }
   let localObjectUrl: string | null = null
   let localAbort: AbortController | null = null
 
@@ -437,12 +468,14 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     handlers.onLive(true)
     if (speaking) bump()
     handlers.onStatus('Listening… release to send')
+    openHoldMic()
     listen({ quiet: true })
   }
 
   function release() {
     if (!holding) return
     holding = false
+    closeHoldMic()
     const text = transcript.trim()
     const started = voicedAt || performance.now()
     live = false
@@ -472,7 +505,10 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
   if (!Ctor) return
   try {
     const grammars = new Ctor()
-    grammars.addFromString('#JSGF V1.0; grammar fixture; public <word> = wand | spray wand | blade wand;', 1)
+    grammars.addFromString(
+      '#JSGF V1.0; grammar fixture; public <word> = wand | spray wand | Numi | noomi | Blade | Sensate;',
+      1,
+    )
     rec.grammars = grammars
   } catch {
     /* The transcript correction still runs if the browser ignores grammars. */
@@ -636,6 +672,7 @@ function watchBarge(spokenArmed: number) {
 
   function dispose() {
     holding = false
+    closeHoldMic()
     live = false
     epoch += 1
     listenGen += 1
@@ -673,6 +710,8 @@ function watchBarge(spokenArmed: number) {
       listen()
     },
     stop() {
+      holding = false
+      closeHoldMic()
       live = false
       handlers.onLive(false)
       bump()

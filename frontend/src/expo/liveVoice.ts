@@ -27,17 +27,17 @@ export const VAD_HOT_FRAMES = 16
  */
 export const VAD_CALM_RESET = 8
 
-/** Room noise under this has not started playback, so it cannot train the floor. */
-export const PLAYBACK_HEARD_RMS = 0.04
+/** Quiet speech from across the room still counts as heard. */
+export const PLAYBACK_HEARD_RMS = 0.02
 
-/** Lowest gate. A little room noise sits under it. */
-export const VAD_GATE_MIN = 0.1
+/** Lowest gate. Hold-to-talk is close to the mouth only sometimes, so a distant voice still counts. */
+export const VAD_GATE_MIN = 0.055
 
-/** Added to the measured floor so the gate stays well above it. */
-export const VAD_GATE_MARGIN = 0.08
+/** Added to the measured floor. Kept small so a slow phrase is not treated as room noise. */
+export const VAD_GATE_MARGIN = 0.035
 
-/** The gate is at least twice the measured floor. */
-export const VAD_GATE_RATIO = 2
+/** The gate stays above the floor, without requiring speech at twice that floor. */
+export const VAD_GATE_RATIO = 1.45
 
 /**
  * Slightly under the engine default so neural voices stay conversational
@@ -226,14 +226,27 @@ export function unsentSentences(queued: string, text: string, finished: boolean)
   return pending
 }
 
-/** The recognizer hears “wound” for the spray wand. Keep the real word. */
+/** The recognizer hears the fixture under another spelling. Keep the real word. */
+const FIXTURE_MISHEARS: Array<[RegExp, string]> = [
+  [/\bnoomies\b/gi, 'Numis'],
+  [/\bnoomie\b/gi, 'Numi'],
+  [/\bnoomi\b/gi, 'Numi'],
+  [/\bnumie\b/gi, 'Numi'],
+  [/\bnuumi\b/gi, 'Numi'],
+  [/\bnewme\b/gi, 'Numi'],
+  [/\bblaydes\b/gi, 'Blades'],
+  [/\bblayde\b/gi, 'Blade'],
+  [/\bblaid\b/gi, 'Blade'],
+  [/\bwounds\b/gi, 'wands'],
+  [/\bwound\b/gi, 'wand'],
+]
+
 export function hearFixtureWords(text: string): string {
-  return (text || '').replace(/\bwounds?\b/gi, (word) => {
-    const next = word.toLowerCase() === 'wounds' ? 'wands' : 'wand'
-    if (word === word.toUpperCase()) return next.toUpperCase()
-    if (word[0] === word[0].toUpperCase()) return next[0].toUpperCase() + next.slice(1)
-    return next
-  })
+  let line = text || ''
+  for (const [pattern, next] of FIXTURE_MISHEARS) {
+    line = line.replace(pattern, next)
+  }
+  return line
 }
 
 export function transcriptOf(results: ArrayLike<SpeechResultRow>): string {

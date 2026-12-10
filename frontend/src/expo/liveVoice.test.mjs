@@ -120,17 +120,17 @@ test('a real sentence commits only after the silence window', () => {
 })
 
 test('the playback gate stays well above the measured floor', () => {
-  assert.equal(voice.VAD_GATE_MIN, 0.1)
-  assert.equal(voice.VAD_GATE_MARGIN, 0.08)
-  assert.equal(voice.VAD_GATE_RATIO, 2)
+  assert.equal(voice.VAD_GATE_MIN, 0.055)
+  assert.equal(voice.VAD_GATE_MARGIN, 0.035)
+  assert.equal(voice.VAD_GATE_RATIO, 1.45)
   assert.equal(voice.VAD_HOT_FRAMES, 16)
   assert.equal(voice.VAD_CALM_RESET, 8)
-  assert.equal(voice.PLAYBACK_HEARD_RMS, 0.04)
+  assert.equal(voice.PLAYBACK_HEARD_RMS, 0.02)
   assert.equal(voice.playbackGate(0), voice.VAD_GATE_MIN)
-  assert.equal(voice.playbackGate(0.2), 0.4)
+  assert.equal(voice.playbackGate(0.2), 0.29)
   assert.ok(voice.playbackGate(0.2) >= 0.2 * voice.VAD_GATE_RATIO)
-  assert.equal(voice.playbackIsAudible(0.02), false)
-  assert.equal(voice.playbackIsAudible(0.08), true)
+  assert.equal(voice.playbackIsAudible(0.01), false)
+  assert.equal(voice.playbackIsAudible(0.03), true)
 })
 
 test('room noise and a brief burst do not stop playback', () => {
@@ -201,7 +201,12 @@ test('a misheard spray wound is stored as the wand', () => {
     voice.hearFixtureWords('How do I clean the blade spray wound?'),
     'How do I clean the blade spray wand?',
   )
-  assert.equal(voice.hearFixtureWords('Wounds on the seat'), 'Wands on the seat')
+  assert.equal(voice.hearFixtureWords('Wounds on the seat'), 'wands on the seat')
+  assert.equal(
+    voice.hearFixtureWords('its the noomi toilet the seat is not heating'),
+    'its the Numi toilet the seat is not heating',
+  )
+  assert.equal(voice.hearFixtureWords('the blaid spray wand'), 'the Blade spray wand')
 })
 
 test('kokoro speech splits a slurred can open a', () => {

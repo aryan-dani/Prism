@@ -56,18 +56,27 @@ def _new_id() -> str:
 
 
 def hear_fixture_words(text: str) -> str:
-    """Speech-to-text hears “wound” for the spray wand. Store the real word."""
+    """Store the fixture word the recognizer missed.
 
-    def swap(match: re.Match[str]) -> str:
-        word = match.group(0)
-        next_word = "wands" if word.lower() == "wounds" else "wand"
-        if word.isupper():
-            return next_word.upper()
-        if word[:1].isupper():
-            return next_word.capitalize()
-        return next_word
-
-    return re.sub(r"\bwounds?\b", swap, text or "", flags=re.IGNORECASE)
+    “noomi” is Numi, “blaid” is Blade, and “wound” is the spray wand.
+    """
+    replacements = (
+        (r"\bnoomies\b", "Numis"),
+        (r"\bnoomie\b", "Numi"),
+        (r"\bnoomi\b", "Numi"),
+        (r"\bnumie\b", "Numi"),
+        (r"\bnuumi\b", "Numi"),
+        (r"\bnewme\b", "Numi"),
+        (r"\bblaydes\b", "Blades"),
+        (r"\bblayde\b", "Blade"),
+        (r"\bblaid\b", "Blade"),
+        (r"\bwounds\b", "wands"),
+        (r"\bwound\b", "wand"),
+    )
+    heard = text or ""
+    for pattern, word in replacements:
+        heard = re.sub(pattern, word, heard, flags=re.IGNORECASE)
+    return heard
 
 
 def normalize_question(question: str) -> str:

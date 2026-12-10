@@ -33,9 +33,9 @@ def named_product(question: str) -> str | None:
     text = question or ""
     if re.search(r"\bsensate\b", text, re.IGNORECASE):
         return "sensate"
-    if re.search(r"\bnumi\b", text, re.IGNORECASE):
+    if re.search(r"\b(?:numi|noomi|noomie|numie|nuumi|newme)\b", text, re.IGNORECASE):
         return "numi"
-    if re.search(r"\bblade\b", text, re.IGNORECASE):
+    if re.search(r"\b(?:blade|blaid|blayde)\b", text, re.IGNORECASE):
         return "blade"
     if re.search(r"bath(?:room)? fan|\bsmart fan\b|\bsfc\b", text, re.IGNORECASE):
         return "fan"
