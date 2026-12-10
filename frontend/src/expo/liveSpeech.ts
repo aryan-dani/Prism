@@ -113,8 +113,6 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     holdMic?.getTracks().forEach((track) => track.stop())
     holdMic = null
   }
-  let localObjectUrl: string | null = null
-  let localAbort: AbortController | null = null
 
   function clearEndpoint() {
     if (endpointTimer !== null) {
