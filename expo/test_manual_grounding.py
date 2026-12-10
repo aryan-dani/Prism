@@ -179,10 +179,11 @@ class ManualGroundingTest(unittest.TestCase):
             earlier,
         )
         self.assertTrue(answer.no_answer)
-        self.assertIn("blade", answer.direct_answer.lower())
-        self.assertIn("does not say that", answer.direct_answer.lower())
+        self.assertIn("do not cover that", answer.direct_answer.lower())
+        self.assertIn("raise a ticket", answer.direct_answer.lower())
         self.assertNotIn("which product", answer.direct_answer.lower())
         self.assertNotIn("24 months", answer.direct_answer)
+        self.assertNotIn(".pdf", answer.direct_answer.lower())
 
     def test_vague_complaint_asks_which_product(self) -> None:
         question = "It is not working and I am frustrated."
@@ -205,7 +206,8 @@ class ManualGroundingTest(unittest.TestCase):
         self.assertTrue(answer.no_answer)
         self.assertNotIn("4491", answer.direct_answer)
         self.assertNotIn("Power Save", answer.direct_answer)
-        self.assertIn("does not say that", answer.direct_answer.lower())
+        self.assertIn("do not cover that", answer.direct_answer.lower())
+        self.assertNotIn(".pdf", answer.direct_answer.lower())
         self.assertTrue(answer.sources)
 
     def test_retract_follow_up_stays_on_the_blade_manual(self) -> None:

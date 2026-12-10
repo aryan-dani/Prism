@@ -71,7 +71,10 @@ class StreamTokenTest(unittest.TestCase):
             answer = _answer(question, [chunk], "qwen3.5:9b-q4_K_M", on_token=tokens.append)
         shown = "".join(tokens).lower()
         self.assertGreater(len(tokens), 1)
-        self.assertIn("does not say that", shown)
+        self.assertIn("do not cover that", shown)
+        self.assertIn("raise a ticket", shown)
+        self.assertNotIn("will not guess", shown)
+        self.assertNotIn(".pdf", shown)
         self.assertNotIn("power save", shown)
         self.assertTrue(answer.no_answer)
 

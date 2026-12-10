@@ -196,6 +196,14 @@ test('a natural English voice beats a flat local desktop robot', () => {
   assert.equal(natural?.name, 'Microsoft Aria Online (Natural)')
 })
 
+test('a misheard spray wound is stored as the wand', () => {
+  assert.equal(
+    voice.hearFixtureWords('How do I clean the blade spray wound?'),
+    'How do I clean the blade spray wand?',
+  )
+  assert.equal(voice.hearFixtureWords('Wounds on the seat'), 'Wands on the seat')
+})
+
 test('kokoro speech splits a slurred can open a', () => {
   assert.equal(voice.kokoroSpeech('Yes you can open a ticket.'), 'Yes you can, open, a ticket.')
 })

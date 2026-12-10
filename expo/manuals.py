@@ -526,10 +526,7 @@ def prepared_refusal(question: str, chunks: list, earlier: list[str] | None = No
                 "A specialist can open a ticket."
             )
         else:
-            direct = (
-                f"{filename} does not say that. I will not guess a repair, a warranty, an order, or an install step. "
-                "A specialist can open a ticket."
-            )
+            direct = "The manuals do not cover that. I can raise a ticket."
             sources = _urls(chunks, filename)
     return CanonicalAnswer(
         query=question,
@@ -904,7 +901,7 @@ def slice_text(text: str, *, size: int = 24) -> list[str]:
         addition = word if not current else f" {word}"
         if current and len(current) + len(addition) > size:
             pieces.append(current)
-            current = word
+            current = f" {word}"
         else:
             current += addition
     if current:

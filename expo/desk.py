@@ -55,8 +55,23 @@ def _new_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+def hear_fixture_words(text: str) -> str:
+    """Speech-to-text hears “wound” for the spray wand. Store the real word."""
+
+    def swap(match: re.Match[str]) -> str:
+        word = match.group(0)
+        next_word = "wands" if word.lower() == "wounds" else "wand"
+        if word.isupper():
+            return next_word.upper()
+        if word[:1].isupper():
+            return next_word.capitalize()
+        return next_word
+
+    return re.sub(r"\bwounds?\b", swap, text or "", flags=re.IGNORECASE)
+
+
 def normalize_question(question: str) -> str:
-    return " ".join(_WORD.findall(question.lower()))
+    return " ".join(_WORD.findall(hear_fixture_words(question).lower()))
 
 
 def get_config() -> dict:
@@ -537,7 +552,7 @@ def _emit_reply(on_token, text: str) -> None:
 def ask_in_conversation(conversation_id: str, message: str, on_token=None, on_replace=None, on_begin=None) -> dict:
     from expo.support import answer_question
 
-    question = (message or "").strip()
+    question = hear_fixture_words((message or "").strip())
     if not question:
         raise DeskError(400, "Question is empty")
     if len(question) > 4000:

@@ -463,7 +463,23 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     else handlers.onStatus('Hold to talk')
   }
 
-  function watchBarge(spokenArmed: number) {
+  function biasFixtureWords(rec: SpeechRecognitionLike) {
+  const host = window as unknown as {
+    webkitSpeechGrammarList?: new () => { addFromString: (src: string, weight: number) => void }
+    SpeechGrammarList?: new () => { addFromString: (src: string, weight: number) => void }
+  }
+  const Ctor = host.webkitSpeechGrammarList ?? host.SpeechGrammarList
+  if (!Ctor) return
+  try {
+    const grammars = new Ctor()
+    grammars.addFromString('#JSGF V1.0; grammar fixture; public <word> = wand | spray wand | blade wand;', 1)
+    rec.grammars = grammars
+  } catch {
+    /* The transcript correction still runs if the browser ignores grammars. */
+  }
+}
+
+function watchBarge(spokenArmed: number) {
     stopBarge?.()
     stopBarge = null
     bargeArmed = 0
@@ -527,6 +543,7 @@ export function createLiveSpeech(handlers: LiveSpeechHandlers): LiveSpeech {
     rec.continuous = true
     rec.interimResults = true
     rec.lang = 'en-IN'
+    biasFixtureWords(rec)
     const schedule = () => {
       clearEndpoint()
       const scheduledGen = gen

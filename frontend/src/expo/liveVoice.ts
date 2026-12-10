@@ -175,6 +175,7 @@ export type SpeechRecognitionLike = {
   onresult: ((ev: { results: ArrayLike<SpeechResultRow> }) => void) | null
   onerror: ((ev: { error?: string }) => void) | null
   onend: (() => void) | null
+  grammars?: { addFromString: (src: string, weight: number) => void } | null
   start: () => void
   stop: () => void
   abort: () => void
@@ -225,12 +226,22 @@ export function unsentSentences(queued: string, text: string, finished: boolean)
   return pending
 }
 
+/** The recognizer hears “wound” for the spray wand. Keep the real word. */
+export function hearFixtureWords(text: string): string {
+  return (text || '').replace(/\bwounds?\b/gi, (word) => {
+    const next = word.toLowerCase() === 'wounds' ? 'wands' : 'wand'
+    if (word === word.toUpperCase()) return next.toUpperCase()
+    if (word[0] === word[0].toUpperCase()) return next[0].toUpperCase() + next.slice(1)
+    return next
+  })
+}
+
 export function transcriptOf(results: ArrayLike<SpeechResultRow>): string {
   let text = ''
   for (let i = 0; i < results.length; i++) {
     text += `${results[i]?.[0]?.transcript ?? ''} `
   }
-  return text.replace(/\s+/g, ' ').trim()
+  return hearFixtureWords(text.replace(/\s+/g, ' ').trim())
 }
 
 export type VoiceChoice = {
